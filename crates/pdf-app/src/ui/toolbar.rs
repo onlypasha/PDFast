@@ -104,6 +104,15 @@ fn menu(ui: &mut Ui, app: &mut App) {
             });
             ui.close();
         }
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if let Some(updater) = &mut app.updater
+            && ui
+                .add_enabled(!updater.busy(), Button::new("Check for Updates"))
+                .clicked()
+        {
+            updater.start(true);
+            ui.close();
+        }
         if ui.button("Quit").clicked() {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }

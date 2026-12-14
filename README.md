@@ -1,6 +1,16 @@
 # PDFast
 
-Pembaca PDF desktop offline dengan antarmuka berbahasa Inggris. Fase 2.5 menggunakan Rust, egui, eframe, wgpu, Hayro, dan rstar. Tidak ada WebView, mesin JavaScript, akun, atau telemetri aplikasi.
+Pembaca PDF desktop dengan antarmuka berbahasa Inggris. Dokumen dibaca secara lokal dan tetap dapat dibuka tanpa koneksi internet. PDFast menggunakan Rust, egui, eframe, wgpu, Hayro, dan rstar. Tidak ada WebView, mesin JavaScript, akun, atau telemetri aplikasi.
+
+## Unduh dan perbarui di Windows x64
+
+Unduh [pdfast.exe](https://github.com/onlypasha/PDFast/releases/latest/download/pdfast.exe) dari [rilis stabil terbaru](https://github.com/onlypasha/PDFast/releases/latest). Simpan di folder yang bisa kamu tulisi dan jalankan langsung. Untuk memeriksa unduhan, cocokkan hasil `Get-FileHash .\pdfast.exe -Algorithm SHA256` dengan `SHA256SUMS.txt` pada rilis yang sama.
+
+PDFast memeriksa versi stabil di GitHub beberapa detik setelah jendela utama dibuka dan setiap 24 jam selama aplikasi berjalan. Pemeriksaan mengirim permintaan HTTPS dengan versi aplikasi tanpa menyertakan path, riwayat, atau isi PDF. Jika offline, pemeriksaan otomatis dilewati tanpa mengganggu pembacaan. Untuk menonaktifkannya, atur `PDFAST_NO_UPDATE_CHECK=1` sebelum menjalankan aplikasi. **File → Check for Updates** tetap tersedia untuk pemeriksaan manual.
+
+Pilih **Update & Restart** untuk mengunduh pembaruan atau **Later** untuk menunda. Unduhan dapat dibatalkan. Aplikasi memeriksa ukuran, SHA-256 dari metadata GitHub dan format Windows x64 sebelum mengganti executable, lalu membuka kembali dokumen. Kata sandi tetap harus dimasukkan ulang. Versi lama tersimpan dalam folder `PDFast-backup-v…` di samping aplikasi. Jika versi baru gagal membuka jendela, tutup PDFast dan salin cadangan ke lokasi executable semula.
+
+Rilis berikutnya perlu memakai tag stabil `vMAJOR.MINOR.PATCH` yang sama dengan versi Cargo, menyertakan aset Windows x64 bernama `pdfast.exe` dengan digest SHA-256 di GitHub, serta menandainya sebagai rilis terbaru setelah aset siap. Batas executable updater adalah 64 MiB. Verifikasi ini bergantung pada metadata GitHub dan bukan tanda tangan penerbit independen.
 
 ## Menjalankan
 

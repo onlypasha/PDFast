@@ -1,6 +1,7 @@
 //! Render the same input trace without a window or a display refresh limit.
 //! "work" measures CPU, upload and GPU completion. "frame" includes pacing.
 #![forbid(unsafe_code)]
+#[allow(dead_code)] // Benchmarks do not launch the desktop updater.
 mod app;
 mod benchmark;
 mod cache;

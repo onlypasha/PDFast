@@ -1,6 +1,8 @@
 #[cfg(windows)]
 mod printing;
 pub mod profile;
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod update;
 use crate::{
     cache::Cache,
     ui::{self, viewport::Reading},
@@ -50,6 +52,8 @@ pub struct App {
     pub fullscreen: bool,
     #[cfg(windows)]
     printing: Option<printing::Job>,
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    pub updater: Option<update::Updater>,
 }
 
 impl App {
@@ -67,6 +71,8 @@ impl App {
             fullscreen: false,
             #[cfg(windows)]
             printing: None,
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            updater: None,
             dark: ctx.style().visuals.dark_mode,
         };
         for arg in std::env::args_os().skip(1).filter(|a| a != "--benchmark") {
@@ -417,6 +423,13 @@ impl eframe::App for App {
         ui::toolbar::show(ctx, self);
         let palette = ui::Palette::new(self.dark);
         self.status(ctx, palette);
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if self.printing.is_none()
+            && !self.choosing
+            && let Some(updater) = &mut self.updater
+        {
+            updater.show(ctx, &self.tabs, self.active, palette);
+        }
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             if i != self.active {
                 tab.view.text.release();
@@ -775,6 +788,8 @@ mod tests {
             fullscreen: false,
             #[cfg(windows)]
             printing: None,
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            updater: None,
         };
         app.reorder(0, 1);
         assert_eq!(app.active, 1);

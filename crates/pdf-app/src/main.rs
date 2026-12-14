@@ -32,6 +32,8 @@ fn main() -> eframe::Result {
             Err(_) => unavailable = true,
         }
     }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    let (restart, pending) = crossbeam_channel::bounded(1);
     let mut desktop = None;
     let options = native::options();
     let result = eframe::run_native(
@@ -63,12 +65,22 @@ fn main() -> eframe::Result {
                 println!("desktop,{}", app.profile.connection.is_some());
                 Ok(Box::new(benchmark::Benchmark::new(app, cc)))
             } else {
+                #[cfg(all(windows, target_arch = "x86_64"))]
+                {
+                    app.updater = Some(app::update::Updater::new(restart));
+                }
                 Ok(Box::new(app))
             }
         }),
     );
     if let Some(task) = desktop {
         let _ = task.join();
+    }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if result.is_ok()
+        && let Ok(request) = pending.try_recv()
+    {
+        request.run();
     }
     result
 }

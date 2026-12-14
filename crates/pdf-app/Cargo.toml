@@ -44,6 +44,12 @@ rfd = "0.15"
 # eframe with default features disabled needs an explicit native graphics backend.
 [target.'cfg(windows)'.dependencies]
 pdf-windows = { path = "../pdf-windows" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+semver = "1"
+tempfile = "3"
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
 wgpu = { version = "27", default-features = false, features = ["dx12"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
