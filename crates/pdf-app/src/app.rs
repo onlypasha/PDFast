@@ -14,6 +14,8 @@ use pdf_core::OpenError;
 use std::{path::PathBuf, sync::Arc};
 
 pub enum State {
+    // Keep only the path and reading controls until this tab is visible.
+    Dormant,
     Loading,
     Password {
         input: String,
@@ -29,6 +31,8 @@ pub struct Tab {
     pub path: PathBuf,
     pub state: State,
     pub view: Reading,
+    // Keep a successfully unlocked worker alive without storing its password.
+    unlocked: bool,
 }
 impl Tab {
     pub fn name(&self) -> String {
@@ -105,14 +109,39 @@ impl App {
             return;
         }
         self.next_id += 1;
-        self.worker.open(self.next_id, path.clone(), String::new());
         self.active = self.tabs.len();
         self.tabs.push(Tab {
             id: self.next_id,
             path,
-            state: State::Loading,
+            state: State::Dormant,
             view: Reading::default(),
+            unlocked: false,
         });
+    }
+    fn activate(&mut self) {
+        // Process the final selection once per frame, including multi-file
+        // launches. Reopening always runs through the normal worker limits.
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            if i == self.active || tab.unlocked || !matches!(tab.state, State::Ready(_)) {
+                continue;
+            }
+            #[cfg(windows)]
+            if self.printing.as_ref().is_some_and(|job| job.tab == tab.id) {
+                continue;
+            }
+            self.cache.close(tab.id);
+            tab.view.suspend();
+            tab.state = State::Dormant;
+            // A rendering, search or outline reply can still be in flight.
+            self.next_id += 1;
+            tab.id = self.next_id;
+        }
+        if let Some(tab) = self.tabs.get_mut(self.active)
+            && matches!(tab.state, State::Dormant)
+        {
+            self.worker.open(tab.id, tab.path.clone(), String::new());
+            tab.state = State::Loading;
+        }
     }
     pub fn close(&mut self, index: usize) {
         if index >= self.tabs.len() {
@@ -163,6 +192,7 @@ impl App {
             self.notice = None;
             match printing::Job::launch(
                 ctx.clone(),
+                tab.id,
                 doc.clone(),
                 tab.name(),
                 tab.view.page,
@@ -276,6 +306,7 @@ impl App {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
                         tab.state = match result {
                             Ok(doc) => {
+                                tab.unlocked = wrong;
                                 let pos = self.profile.opened(&tab.path);
                                 tab.view.resume(pos, doc.sizes.len());
                                 State::Ready(doc)
@@ -436,6 +467,7 @@ impl eframe::App for App {
         ui::toolbar::show(ctx, self);
         let palette = ui::Palette::new(self.dark);
         self.status(ctx, palette);
+        self.activate();
         #[cfg(all(windows, target_arch = "x86_64"))]
         if self.printing.is_none()
             && !self.choosing
@@ -476,7 +508,7 @@ impl eframe::App for App {
                             &mut self.cache,
                             &self.worker,
                         ),
-                        State::Loading => {
+                        State::Dormant | State::Loading => {
                             ui.centered_and_justified(|ui| {
                                 ui.spinner();
                             });
@@ -519,6 +551,88 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_tabs_are_lazy_and_reopen_at_their_reading_position() {
+        use eframe::App as _;
+        use std::time::{Duration, Instant};
+        let ctx = Context::default();
+        let mut app = App::new(&ctx);
+        app.tabs.clear();
+        let mut frame = eframe::Frame::_new_kittest();
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../pdf-core/tests/fixtures/navigation.pdf");
+        for n in 0..7 {
+            app.add(path.with_file_name(format!("absent-{n}.pdf")));
+        }
+        app.add(path.clone());
+        assert!(app.tabs.iter().all(|t| matches!(t.state, State::Dormant)));
+        app.add(path.with_file_name("ninth.pdf"));
+        assert_eq!(app.tabs.len(), 8);
+        let mut draw = |app: &mut App| {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(820., 570.))),
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx, &mut frame),
+            );
+        };
+        let start = Instant::now();
+        let wait = || {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        while !matches!(app.tabs[7].state, State::Ready(_)) {
+            draw(&mut app);
+            wait();
+        }
+        assert!(
+            app.tabs[..7]
+                .iter()
+                .all(|t| matches!(t.state, State::Dormant))
+        );
+        let original = app.tabs[7].id;
+        let view = &mut app.tabs[7].view;
+        view.rotate();
+        view.zoom(2.);
+        view.jump(1);
+        view.text.find.query = "Alpha".into();
+        view.text.find.show();
+        while app.tabs[7].view.text.find.results.hits.len() != 3 {
+            draw(&mut app);
+            wait();
+        }
+        app.tabs[7].view.text.find.navigate(false);
+        for _ in 0..3 {
+            draw(&mut app);
+        }
+        app.tabs[7].view.jump(1);
+        draw(&mut app);
+        let saved = app.tabs[7].view.position().unwrap();
+        app.active = 2;
+        draw(&mut app);
+        assert!(matches!(app.tabs[7].state, State::Dormant));
+        assert_ne!(original, app.tabs[7].id);
+        assert!(app.tabs[7].view.text.find.results.hits.is_empty());
+        assert!(app.cache.pending.iter().all(|key| key.0 != original));
+        app.profile.recent.clear();
+        app.active = 7;
+        while app.tabs[7].view.text.find.results.hits.len() != 3
+            || !matches!(app.tabs[2].state, State::Error(_))
+        {
+            draw(&mut app);
+            wait();
+        }
+        let view = &app.tabs[7].view;
+        assert_eq!(view.text.find.current, 1);
+        assert!(!view.text.find.reveal);
+        let restored = view.position().unwrap();
+        assert_eq!(restored.page, saved.page);
+        assert_eq!(restored.turns, saved.turns);
+        assert!(restored.zoom == saved.zoom);
+        assert!((restored.anchor - saved.anchor).length() < 0.005);
+    }
 
     fn chord(ctx: &Context, app: &mut App, key: Key) {
         let input = RawInput {
@@ -582,6 +696,10 @@ mod tests {
                 assert!(matches!(app.tabs[0].state, State::Ready(_)));
                 assert!(app.cache.failed.is_empty());
                 assert!(ctx.used_rect().width() <= 660.);
+                app.add(PathBuf::from("missing.pdf"));
+                app.activate();
+                assert!(matches!(app.tabs[0].state, State::Ready(_)));
+                assert!(app.tabs[0].unlocked);
                 break;
             }
             assert!(
@@ -610,6 +728,7 @@ mod tests {
             path,
             state: State::Ready(doc),
             view,
+            unlocked: false,
         });
         app.active = 0;
         let mut tick = 0;
@@ -788,6 +907,7 @@ mod tests {
                     path: path.clone(),
                     state: State::Ready(doc.clone()),
                     view: Reading::default(),
+                    unlocked: true,
                 })
                 .collect(),
             active: 0,

@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import statistics
+import shutil
 import subprocess
 import threading
 import tempfile
@@ -37,14 +38,23 @@ def monitor(process, samples, phase):
     kernel.OpenProcess.argtypes = (wt.DWORD, wt.BOOL, wt.DWORD)
     kernel.OpenProcess.restype = wt.HANDLE
     kernel.CloseHandle.argtypes = (wt.HANDLE,)
+    kernel.WaitForSingleObject.argtypes = (wt.HANDLE, wt.DWORD)
+    kernel.WaitForSingleObject.restype = wt.DWORD
     handles = {}
+    next_pid = 1
     peak = 0
     try:
         while process.poll() is None:
             # Each PID is emitted before the parent sends the opening request.
-            for pid in phase[1:]:
+            for pid, handle in list(handles.items()):
+                if kernel.WaitForSingleObject(handle, 0) == 0:
+                    kernel.CloseHandle(handle)
+                    del handles[pid]
+            while next_pid < len(phase):
+                pid = phase[next_pid]
+                next_pid += 1
                 if pid not in handles:
-                    handle = kernel.OpenProcess(0x0410, False, pid)
+                    handle = kernel.OpenProcess(0x100410, False, pid)
                     if handle:
                         handles[pid] = handle
             if get_info(int(process._handle), ct.byref(counters), counters.cb):
@@ -58,7 +68,7 @@ def monitor(process, samples, phase):
                         commit += counters.private_commit
                 peak = max(peak, total)
                 samples.append((phase[0], time.perf_counter() - start, parent + worker,
-                                total, commit, peak, parent, worker))
+                                total, commit, peak, parent, worker, len(handles)))
             time.sleep(.025)
     finally:
         for handle in handles.values():
@@ -82,6 +92,14 @@ def run(args, backend, iteration):
     print(name, flush=True)
     samples, phase = [], ['starting']
     with tempfile.TemporaryDirectory(prefix="pdfast-") as sandbox:
+        tabs = getattr(args, 'tabs', 1)
+        if tabs > 1:
+            if not args.pdf:
+                raise ValueError('Multiple tabs require a PDF')
+            for i in range(1, tabs):
+                copy = Path(sandbox) / f'tab-{i}.pdf'
+                shutil.copyfile(args.pdf, copy)
+                cmd.append(str(copy))
         if args.desktop:
             env['PDFAST_BENCH_DESKTOP'] = sandbox
         else:
@@ -102,6 +120,8 @@ def measure(cmd, env, phase, samples, name, args):
                 phase[0] = parts[1]
             elif parts[0] == 'worker':
                 phase.append(int(parts[1]))
+            elif parts[0] == 'done':
+                phase[0] = 'shutdown'
             elif parts[0] == 'frame':
                 frames.setdefault(parts[1], []).append(float(parts[2]))
             elif parts[0] in ('gpu','result','error','coverage'):
@@ -113,7 +133,7 @@ def measure(cmd, env, phase, samples, name, args):
     (folder / (name+'.csv')).write_text(''.join(lines), encoding='utf-8')
     with (folder / (name+'-memory.csv')).open('w', newline='') as output:
         writer = csv.writer(output)
-        writer.writerow(['phase','elapsed_s','private_ws','total_ws','private_commit','peak_total_ws','viewer_private_ws','worker_private_ws'])
+        writer.writerow(['phase','elapsed_s','private_ws','total_ws','private_commit','peak_total_ws','viewer_private_ws','worker_private_ws','live_workers'])
         writer.writerows(samples)
     required = {'idle':90}
     if args.pdf:
@@ -147,6 +167,7 @@ if __name__ == '__main__':
     parser.add_argument('--desktop', action='store_true', help='Enable forwarding and history in an isolated profile')
     parser.add_argument('--backend', nargs='+', choices=['default','dx12'], default=['default'])
     parser.add_argument('--repeat', type=int, default=1)
+    parser.add_argument('--tabs', type=int, choices=range(1, 9), default=1)
     args = parser.parse_args()
     for iteration in range(1, args.repeat+1):
         for backend in args.backend:

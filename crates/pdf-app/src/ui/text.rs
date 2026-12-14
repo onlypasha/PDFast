@@ -26,6 +26,7 @@ pub struct Find {
     deadline: Option<f64>,
     pub results: SearchResults,
     pub current: usize,
+    resume_hit: Option<usize>,
     pub reveal: bool,
 }
 
@@ -46,6 +47,7 @@ impl Find {
         self.focus = true;
     }
     fn reset(&mut self) {
+        self.resume_hit = None;
         self.generation += 1;
         self.token = None;
         self.results = SearchResults::default();
@@ -62,8 +64,11 @@ impl Find {
         if generation == self.generation && self.open {
             self.token = None;
             self.results = results;
-            self.current = 0;
-            self.reveal = !self.results.hits.is_empty();
+            let previous = self.resume_hit.take();
+            self.current = previous
+                .unwrap_or(0)
+                .min(self.results.hits.len().saturating_sub(1));
+            self.reveal = previous.is_none() && !self.results.hits.is_empty();
         }
     }
     pub fn navigate(&mut self, backwards: bool) {
@@ -240,6 +245,20 @@ fn screen_box(bounds: [f32; 4], size: [f32; 2], rect: Rect, turns: u8) -> Rect {
 }
 
 impl TextLayer {
+    pub fn suspend(&mut self) {
+        self.release();
+        self.pending.clear();
+        self.clear();
+        let find = &mut self.find;
+        let hit = find.current;
+        find.reset();
+        if find.open && !find.query.trim().is_empty() {
+            // Rebuild search data against the reopened file without moving
+            // the reader back to the first match.
+            find.resume_hit = Some(hit);
+            find.deadline = Some(0.);
+        }
+    }
     pub fn receive(&mut self, page: usize, text: Box<PageText>) {
         self.pending.remove(&page);
         self.pages.put(page, text);

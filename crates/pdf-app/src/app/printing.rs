@@ -24,6 +24,7 @@ impl Progress {
     }
 }
 pub struct Job {
+    pub tab: u64,
     progress: Arc<Progress>,
     thread: JoinHandle<Result<()>>,
 }
@@ -46,6 +47,7 @@ impl Job {
     }
     pub fn launch(
         ctx: Context,
+        tab: u64,
         doc: Arc<Document>,
         title: String,
         current: usize,
@@ -81,7 +83,11 @@ impl Job {
                 printer.finish()
             })
             .map_err(|_| "Could not start printing.")?;
-        Ok(Self { progress, thread })
+        Ok(Self {
+            tab,
+            progress,
+            thread,
+        })
     }
 }
 
@@ -105,12 +111,30 @@ pub fn measure(doc: Arc<Document>, decode: Arc<Mutex<()>>) {
                 result.is_ok(),
                 start.elapsed().as_secs_f64() * 1000.
             );
+            if let Ok(stats) = result {
+                println!(
+                    "print_work,{},{:.3},{:.3},{:.3}",
+                    stats.calls,
+                    stats.wait.as_secs_f64() * 1000.,
+                    stats.raster.as_secs_f64() * 1000.,
+                    stats.convert.as_secs_f64() * 1000.
+                );
+            }
         })
         .expect("print benchmark");
 }
 
-// At most 1 MiB of caller-owned scratch space, independent of page count.
-// Use the on-screen image decode lock so scanned PDFs never decode twice in parallel.
+#[derive(Default, Debug, PartialEq)]
+struct Stats {
+    calls: usize,
+    wait: std::time::Duration,
+    raster: std::time::Duration,
+    convert: std::time::Duration,
+}
+
+// Render up to four adjacent strips at once. Hayro decodes the source image
+// for each render, even if the output is clipped to a thin band. Keep the
+// driver writes and cancellation checks at the original 1 MiB granularity.
 fn render(
     doc: &Document,
     page: usize,
@@ -118,7 +142,9 @@ fn render(
     decode: &Mutex<()>,
     progress: &Progress,
     mut send: impl FnMut(Tile, &[u8]) -> Result<()>,
-) -> Result<()> {
+) -> Result<Stats> {
+    use std::time::Instant;
+    let mut stats = Stats::default();
     let mut points = doc.sizes[page].ok_or("Invalid page dimensions.")?;
     if turns % 2 == 1 {
         points.swap(0, 1);
@@ -126,11 +152,16 @@ fn render(
     let scale = 2.0f32.min(4096. / points[0].max(points[1]));
     let full = points.map(|n| (n * scale).round().clamp(1., 4096.) as u32);
     let rows = 262144 / full[0];
-    let mut pixels = Vec::with_capacity((full[0] * rows.min(full[1]) * 4) as usize);
+    let batch = rows * 4;
+    let stride = full[0] as usize * 4;
+    let mut pixels = Vec::new();
+    pixels
+        .try_reserve_exact(stride * batch.min(full[1]) as usize)
+        .map_err(|_| "Insufficient memory to print this page.")?;
     let graphics = doc.has_external_graphics(page);
-    for y in (0..full[1]).step_by(rows as usize) {
+    for y in (0..full[1]).step_by(batch as usize) {
         progress.check()?;
-        let size = [full[0], rows.min(full[1] - y)];
+        let size = [full[0], batch.min(full[1] - y)];
         let tile = Tile {
             page,
             turns,
@@ -141,17 +172,34 @@ fn render(
         };
         pixels.resize((size[0] * size[1] * 4) as usize, 0);
         {
+            let waiting = Instant::now();
             let _guard = graphics.then(|| decode.lock().unwrap_or_else(|e| e.into_inner()));
+            stats.wait += waiting.elapsed();
+            progress.check()?;
+            let rendering = Instant::now();
             doc.render_into(tile, &mut pixels)
                 .ok_or("Could not render a page for printing.")?;
+            stats.raster += rendering.elapsed();
+            stats.calls += 1;
         }
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
+        for (index, band) in pixels.chunks_mut(rows as usize * stride).enumerate() {
+            progress.check()?;
+            let converting = Instant::now();
+            for pixel in band.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+            stats.convert += converting.elapsed();
+            send(
+                Tile {
+                    origin: [0, y + index as u32 * rows],
+                    size: [full[0], (band.len() / stride) as u32],
+                    ..tile
+                },
+                band,
+            )?;
         }
-        progress.check()?;
-        send(tile, &pixels)?;
     }
-    Ok(())
+    Ok(stats)
 }
 
 #[test]
@@ -163,7 +211,9 @@ fn raster_matches_whole_rotated_page_and_cancel_stops_between_strips() {
     let lock = Mutex::new(());
     let mut output = Vec::new();
     let mut whole = None;
-    render(&doc, 0, 1, &lock, &progress, |tile, data| {
+    let mut writes = 0;
+    let stats = render(&doc, 0, 1, &lock, &progress, |tile, data| {
+        writes += 1usize;
         assert!(data.len() <= 1048576);
         assert_eq!(output.len(), (tile.full[0] * tile.origin[1] * 4) as usize);
         output.extend_from_slice(data);
@@ -175,6 +225,8 @@ fn raster_matches_whole_rotated_page_and_cancel_stops_between_strips() {
         Ok(())
     })
     .unwrap();
+    assert!(writes > 4);
+    assert_eq!(stats.calls, writes.div_ceil(4));
     for pixel in output.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }

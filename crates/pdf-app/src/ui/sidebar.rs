@@ -48,6 +48,12 @@ impl Sidebar {
         self.tiles.clear();
         self.follow = None;
     }
+    pub fn suspend(&mut self) {
+        self.release();
+        self.pending = None;
+        self.loading = false;
+        self.outline = None;
+    }
     pub fn receive(&mut self, ctx: &Context, tile: Tile, image: Option<ColorImage>) {
         self.pending = None;
         if self.open && !self.contents {

@@ -63,6 +63,7 @@ Pencarian mengabaikan kapitalisasi dan merapatkan spasi termasuk pergantian bari
 - `crates/pdf-core` memuat dokumen, memeriksa ukuran, dan merender halaman atau tile dengan `hayro::render_into`. Hayro 0.10 menggunakan rasterizer Rust `vello_cpu`.
 - `crates/pdf-windows` membatasi pemanggilan Win32 melalui `windows-sys` untuk dialog dan antrean cetak, izin fokus jendela, dan pendaftaran aplikasi atas pilihan pengguna. Parser dan UI tetap memakai `forbid(unsafe_code)`.
 - `crates/pdf-app` mengelola jendela, input, hingga delapan tab dan cache tekstur LRU. Setiap dokumen diproses terpisah dengan executable yang sama. Worker Rayon mengirim permintaan lewat pipe dan menerima piksel langsung ke buffer RGBA egui. Kata sandi dikirim melalui pipe saat membuka file.
+- Sejak v0.2.1, tab baru memuat PDF saat pertama kali dipilih. Tab biasa melepas proses dan cache saat ditinggalkan, lalu membaca ulang file saat dipilih kembali. Posisi, zoom, rotasi, filter, panel dan kueri pencarian dipertahankan. Seleksi teks dilepas. File yang dipindahkan atau dihapus saat tab tidak aktif perlu dibuka kembali dari lokasi yang tersedia. Tab yang telah dibuka dengan kata sandi dan tab yang sedang mencetak tetap aktif.
 - Zoom hingga 150% memakai satu bitmap per halaman jika ukurannya aman. Zoom lebih besar atau halaman yang melewati batas bitmap memakai tile hingga 512 × 512 piksel fisik. Halaman yang terlihat diprioritaskan, lalu halaman sebelum dan sesudahnya. Untuk halaman bertile, hanya baris terdekat pada halaman tetangga yang dimuat lebih awal.
 - Saat zoom dengan roda mouse, posisi dan skala mengikuti input memakai pratinjau. Aplikasi mulai merender resolusi akhir setelah jeda input 65 ms.
 - Batas file 512 MiB, 20.000 halaman, dan maksimal 4.194.304 piksel per bitmap keluaran. Cache tekstur mengikuti kebutuhan halaman dan tile dalam rentang 8–48 MiB.
@@ -74,6 +75,8 @@ Pencarian mengabaikan kapitalisasi dan merapatkan spasi termasuk pergantian bari
 Lihat [PRD](docs/PRD.md), [arsitektur](docs/ARCHITECTURE.md), dan [hasil serta batasan Fase 2](docs/PHASE2.md).
 
 ## Verifikasi
+
+Lihat [pengujian v0.2.1](docs/PERFORMANCE_021.md) untuk penggunaan RAM delapan tab, penggantian tab berulang, waktu render dan biaya rasterisasi cetak.
 
 Untuk perbandingan dengan Fase 1, lihat [kesiapan pemakaian harian](docs/DAILY_USE.md) untuk hasil pengujian PDF teks, JPEG, beberapa tab, serta siklus buka dan tutup.
 

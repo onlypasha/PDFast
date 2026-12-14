@@ -168,6 +168,11 @@ fn serve() -> io::Result<()> {
                     }
                 }
                 output.flush()?;
+                // Don't retain a large print batch or high-DPI preview for
+                // the entire time the user reads a page.
+                if pixels.capacity() > 3 * MIB {
+                    pixels = Vec::new();
+                }
             }
             Request::Text(page) => send(&mut output, &doc.unindexed_text(page), MAX_REPLY)?,
             Request::Outline => send(&mut output, &doc.outline(), MAX_REPLY)?,

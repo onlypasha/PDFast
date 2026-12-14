@@ -22,7 +22,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='pdfast-test-') as tmp:
         profile = Path(tmp)
         history = profile / 'history.tsv'
-        env = dict(os.environ, PDFAST_PROFILE_DIR=tmp, PDFAST_BENCH_DESKTOP=tmp)
+        env = dict(os.environ, PDFAST_PROFILE_DIR=tmp, PDFAST_BENCH_DESKTOP=tmp,
+                   PDFAST_BENCH_PACED='1')
+        env.pop('PDFAST_BENCH_SWITCHES', None)
         env.pop('PDFAST_BENCH_FIND', None)
         env.pop('PDFAST_BENCH_PRINT', None)
         # The first process uses the real viewer with a finite input trace.
@@ -32,11 +34,15 @@ def main():
             wait_for(history.exists, 12)
             assert str(FILES / 'text.pdf') in history.read_text(encoding='utf8')
             start = time.monotonic()
-            subprocess.run([EXE, 'tab-0.pdf', 'tab-1.pdf', 'tab-0.pdf', 'invalid.pdf'],
+            subprocess.run([EXE, 'invalid.pdf', 'tab-0.pdf', 'tab-1.pdf', 'tab-0.pdf'],
                            env=env, cwd=FILES, timeout=7, check=True)
             elapsed = time.monotonic() - start
             assert owner.poll() is None
             assert (profile / 'pid').read_text() == str(owner.pid)
+            wait_for(lambda: 'tab-0.pdf' in history.read_text(encoding='utf8'), 8)
+            # Only documents actually visited should enter the reading history.
+            assert 'tab-1.pdf' not in history.read_text(encoding='utf8')
+            subprocess.run([EXE, 'tab-1.pdf'], env=env, cwd=FILES, timeout=7, check=True)
             wait_for(lambda: 'tab-1.pdf' in history.read_text(encoding='utf8'), 8)
             records = history.read_text(encoding='utf8').splitlines()[1:]
             assert len(records) == 3, records

@@ -73,7 +73,7 @@ def session(i, first):
             raise RuntimeError(f'Incomplete test for {first}, run {i}, last event {events[-1:]}')
     with (FOLDER / f'{first}-{i}-memory.csv').open('w', newline='') as f:
         writer = csv.writer(f)
-        writer.writerow(['step', 'seconds', 'private_ws', 'total_ws', 'commit', 'peak_total','viewer_private_ws','worker_private_ws'])
+        writer.writerow(['step', 'seconds', 'private_ws', 'total_ws', 'commit', 'peak_total','viewer_private_ws','worker_private_ws','live_workers'])
         writer.writerows(samples)
     for stage, step, tabs, tiles, elapsed in events:
         selected = [r[2] for r in samples if r[0] == step and r[2]]

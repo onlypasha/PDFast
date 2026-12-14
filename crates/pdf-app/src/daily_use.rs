@@ -99,8 +99,12 @@ impl Session {
                 if i == 5 {
                     return matches!(t.state, State::Error(_));
                 }
+                if i != self.app.active {
+                    return matches!(t.state, State::Dormant);
+                }
                 matches!(t.state, State::Ready(_))
-                    && (i != self.app.active || (!t.view.missing_pixels && !t.view.using_preview))
+                    && !t.view.missing_pixels
+                    && !t.view.using_preview
             });
         self.stable = if ready { self.stable + 1 } else { 0 };
         if self.stable == 12 {

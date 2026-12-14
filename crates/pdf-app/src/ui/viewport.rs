@@ -27,6 +27,7 @@ pub struct Reading {
     pub text: super::text::TextLayer,
     pub sidebar: super::sidebar::Sidebar,
     restore: Option<Vec2>,
+    suspended: Option<Position>,
     offset: Vec2,
     layout: Layout,
     refine_at: f64,
@@ -47,6 +48,7 @@ impl Default for Reading {
             text: Default::default(),
             sidebar: Default::default(),
             restore: None,
+            suspended: None,
             offset: Vec2::ZERO,
             layout: Layout::default(),
             refine_at: 0.,
@@ -86,7 +88,14 @@ impl Reading {
             },
         })
     }
+    pub fn suspend(&mut self) {
+        self.suspended = self.position().or(self.suspended);
+        self.layout = Layout::default();
+        self.text.suspend();
+        self.sidebar.suspend();
+    }
     pub fn resume(&mut self, pos: Position, pages: usize) {
+        let pos = self.suspended.take().unwrap_or(pos);
         self.turns = pos.turns;
         self.fit = pos.zoom.fit;
         if self.fit == Fit::Manual {

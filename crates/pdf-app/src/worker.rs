@@ -86,6 +86,9 @@ impl Worker {
     }
     fn raster(&self, id: u64, tile: Tile, doc: Arc<Document>, preview: bool) {
         let decode = self.image_decode.clone();
+        let graphics = doc.has_external_graphics(tile.page);
+        // Queued raster tasks must not keep a closed or dormant tab alive.
+        let document = Arc::downgrade(&doc);
         self.submit(move || {
             let image = catch_unwind(AssertUnwindSafe(|| {
                 if !tile.valid() {
@@ -93,9 +96,8 @@ impl Worker {
                 }
                 // A tiny output tile can still decode a full-page image. Do
                 // not run two such decodes for the sidebar and viewport.
-                let _guard = doc
-                    .has_external_graphics(tile.page)
-                    .then(|| decode.lock().unwrap_or_else(|e| e.into_inner()));
+                let _guard = graphics.then(|| decode.lock().unwrap_or_else(|e| e.into_inner()));
+                let doc = document.upgrade()?;
                 let mut image = ColorImage::filled(
                     tile.size.map(|v| v as usize),
                     eframe::egui::Color32::TRANSPARENT,

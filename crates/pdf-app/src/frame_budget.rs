@@ -63,7 +63,7 @@ fn main() {
     let ctx = Context::default();
     let mut frame = eframe::Frame::_new_kittest();
     let mut app = app::App::new(&ctx);
-    assert_eq!(app.tabs.len(), 1, "Pass one PDF to tools/benchmark.py");
+    assert!(!app.tabs.is_empty(), "Pass a PDF to tools/benchmark.py");
     let profile =
         std::env::var_os("PDFAST_BENCH_DESKTOP").expect("Pass --desktop for a temporary profile");
     let (settings, desktop) = instance::Instance::acquire(profile.into(), &[])

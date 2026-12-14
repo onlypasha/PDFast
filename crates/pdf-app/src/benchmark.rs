@@ -20,6 +20,7 @@ pub struct Benchmark {
     phase: usize,
     tick: usize,
     last: Option<Instant>,
+    next_input: Option<Instant>,
     timings: Vec<f64>,
     started: Instant,
     min_zoom: f32,
@@ -28,6 +29,9 @@ pub struct Benchmark {
     ready: bool,
     missing: usize,
     previews: usize,
+    switches: usize,
+    settled: usize,
+    switched_at: Instant,
 }
 
 impl Benchmark {
@@ -37,7 +41,7 @@ impl Benchmark {
 
     pub fn new(mut app: App, cc: &eframe::CreationContext<'_>) -> Self {
         if let Ok(query) = std::env::var("PDFAST_BENCH_FIND")
-            && let Some(tab) = app.tabs.first_mut()
+            && let Some(tab) = app.tabs.get_mut(app.active)
         {
             tab.view.text.find.query = query;
             tab.view.text.find.show();
@@ -47,11 +51,25 @@ impl Benchmark {
             let info = gpu.adapter.get_info();
             println!("gpu,{:?},{}", info.backend, info.name);
         }
+        let switches = std::env::var("PDFAST_BENCH_SWITCHES")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(0);
+        if switches > 0 {
+            assert!(app.tabs.len() >= 2);
+            println!("phase,switch");
+        }
+        let paced =
+            cc.wgpu_render_state.is_some() && std::env::var_os("PDFAST_BENCH_PACED").is_some();
+        if paced {
+            println!("input_hz,60");
+        }
         Self {
             app,
             phase: 0,
             tick: 0,
             last: None,
+            next_input: paced.then(Instant::now),
             timings: Vec::with_capacity(300),
             started: Instant::now(),
             min_zoom: f32::MAX,
@@ -60,12 +78,15 @@ impl Benchmark {
             ready: false,
             missing: 0,
             previews: 0,
+            switches,
+            settled: 0,
+            switched_at: Instant::now(),
         }
     }
 
     fn finish_phase(&mut self) {
         let name = PHASES[self.phase];
-        if let Some(tab) = self.app.tabs.first()
+        if let Some(tab) = self.app.tabs.get(self.app.active)
             && tab.view.text.find.open
         {
             println!(
@@ -94,7 +115,24 @@ impl Benchmark {
 }
 
 impl eframe::App for Benchmark {
+    fn on_exit(&mut self) {
+        self.app.on_exit();
+    }
+
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        // Some Windows sessions run uncapped when presentation isn't visible.
+        // Limit only synthetic input. Keep actual elapsed intervals, including
+        // stalls, and never issue a burst of events to catch up.
+        if let Some(next) = &mut self.next_input {
+            let interval = std::time::Duration::from_secs_f64(1. / 60.);
+            let now = Instant::now();
+            if *next > now {
+                std::thread::sleep(*next - now);
+            } else if now - *next > interval {
+                *next = now;
+            }
+            *next += interval;
+        }
         if !self.ready || self.phase >= PHASES.len() {
             return;
         }
@@ -161,7 +199,7 @@ impl eframe::App for Benchmark {
         }
         self.app.update(ctx, frame);
         ctx.request_repaint();
-        let Some(tab) = self.app.tabs.first() else {
+        let Some(tab) = self.app.tabs.get(self.app.active) else {
             self.ready = true;
             self.pages = (0, 0);
             self.min_zoom = 0.;
@@ -170,6 +208,31 @@ impl eframe::App for Benchmark {
         match tab.state {
             State::Ready(_) => {
                 let view = &tab.view;
+                if self.switches > 0 {
+                    assert!(self.switched_at.elapsed().as_secs() < 30);
+                    if ctx.current_pass_index() == 0
+                        && !view.missing_pixels
+                        && !view.using_preview
+                        && self.app.cache.pending.is_empty()
+                    {
+                        self.settled += 1;
+                        if self.settled == 4 {
+                            println!(
+                                "switch,{},{},{:.3}",
+                                self.switches,
+                                self.app.active,
+                                self.switched_at.elapsed().as_secs_f64() * 1000.
+                            );
+                            self.settled = 0;
+                            self.switches -= 1;
+                            self.app.active = (self.app.active + 1) % self.app.tabs.len();
+                            self.switched_at = Instant::now();
+                        }
+                    } else if ctx.current_pass_index() == 0 {
+                        self.settled = 0;
+                    }
+                    return;
+                }
                 if self.ready && ctx.current_pass_index() == 0 {
                     self.missing += usize::from(view.missing_pixels);
                     self.previews += usize::from(view.using_preview);
@@ -180,7 +243,8 @@ impl eframe::App for Benchmark {
                 self.pages.1 = self.pages.1.max(view.page + 1);
                 self.ready = true;
             }
-            State::Loading if self.started.elapsed().as_secs() < 30 => {}
+            State::Loading | State::Dormant
+                if self.ready || self.switched_at.elapsed().as_secs() < 30 => {}
             _ => {
                 println!("error,cannot open document");
                 ctx.send_viewport_cmd(ViewportCommand::Close);

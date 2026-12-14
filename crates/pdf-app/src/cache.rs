@@ -112,6 +112,7 @@ impl Cache {
         }
     }
     pub fn close(&mut self, id: u64) {
+        self.pending.retain(|key| key.0 != id);
         self.failed.retain(|(doc, _)| *doc != id);
         let keys: Vec<_> = self
             .textures
