@@ -1,0 +1,8 @@
+[package]
+name = "pdf-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hayro = "0.10"
+rstar = "0.12"

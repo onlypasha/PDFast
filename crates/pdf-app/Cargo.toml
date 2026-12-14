@@ -1,0 +1,53 @@
+[package]
+name = "pdf-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "pdfast"
+path = "src/main.rs"
+
+[[example]]
+name = "memory_profile"
+path = "src/memory_profile.rs"
+
+[[example]]
+name = "frame_budget"
+path = "src/frame_budget.rs"
+
+[[example]]
+name = "daily_use"
+path = "src/daily_use.rs"
+
+[[example]]
+name = "dx12_eval"
+path = "src/dx12_eval.rs"
+required-features = ["dx12-eval"]
+
+[features]
+dx12-eval = ["wgpu/counters"]
+
+[dev-dependencies]
+peak_alloc = "0.3"
+pollster = "0.4"
+hayro = "0.10"
+
+[dependencies]
+bytemuck = "1"
+pdf-core = { path = "../pdf-core" }
+eframe = { version = "0.33.3", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
+crossbeam-channel = "0.5"
+rayon = "1.11"
+lru = "0.16"
+rfd = "0.15"
+
+# eframe with default features disabled needs an explicit native graphics backend.
+[target.'cfg(windows)'.dependencies]
+pdf-windows = { path = "../pdf-windows" }
+wgpu = { version = "27", default-features = false, features = ["dx12"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "27", default-features = false, features = ["metal"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { version = "27", default-features = false, features = ["vulkan", "gles"] }

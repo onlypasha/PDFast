@@ -1,0 +1,80 @@
+# PDFast
+
+Pembaca PDF desktop offline dengan antarmuka berbahasa Inggris. Fase 2.5 menggunakan Rust, egui, eframe, wgpu, Hayro, dan rstar. Tidak ada WebView, mesin JavaScript, akun, atau telemetri aplikasi.
+
+## Menjalankan
+
+Gunakan Rust stable beserta linker platform. Untuk Windows gunakan toolchain MSVC dan Visual Studio Build Tools dengan komponen Desktop development with C++ serta Windows SDK. Aplikasi memakai DirectX 12 di Windows, Metal di macOS, dan Vulkan atau OpenGL ES di Linux.
+
+```powershell
+cargo build --release --locked
+.\target\release\pdfast.exe
+.\target\release\pdfast.exe "C:\Documents\Example.pdf" "C:\Documents\Second.pdf"
+```
+
+Di Linux atau macOS, jalankan `./target/release/pdfast`. Untuk pengembangan gunakan `cargo run --locked -- path/to/file.pdf`. Buka satu atau beberapa file lewat **File → Open PDF**, tarik file dari pengelola berkas, atau berikan path lewat CLI. Masukkan kata sandi dokumen terkunci di tab yang sesuai. PDFast tidak menyimpan kata sandi ke disk.
+
+## Kontrol
+
+| Aksi | Kontrol |
+| --- | --- |
+| Cetak di Windows | Ctrl+P atau File → Print… |
+| Buka kembali PDF dari posisi terakhir | Recent Files di layar awal atau File → Recent Files |
+| Hapus riwayat beserta posisi tersimpan | File → Recent Files → Clear Recent Files |
+| Ubah urutan tab | Seret judul tab ke kiri atau kanan |
+| Layar penuh | F11, lalu F11 atau Esc untuk keluar |
+| Pilih pembaca PDF bawaan Windows | File → Set as default reader… lalu pilih PDFast untuk .pdf di Settings |
+| Cari teks di tab aktif | Ctrl+F atau ikon kaca pembesar |
+| Hasil berikutnya atau sebelumnya | Enter atau Shift+Enter di kolom pencarian, F3 atau Shift+F3 selama pencarian terbuka |
+| Pilih dan salin teks | Seret dari awal hingga akhir teks lalu Ctrl+C |
+| Tutup pencarian atau batalkan seleksi | Esc |
+| Tampilkan panel Pages dan Contents | F4 atau ikon sidebar di samping View |
+| Buka, tutup tab, pindah tab | Ctrl+O, Ctrl+W, Ctrl+Tab atau Ctrl+Shift+Tab |
+| Halaman sebelumnya atau berikutnya | Page Up atau Page Down |
+| Halaman pertama atau terakhir | Home atau End |
+| Lompat ke halaman | Ctrl+G, ketik nomor, lalu Enter |
+| Perbesar atau perkecil | Ctrl dan roda mouse, Ctrl++ atau Ctrl+− |
+| Ukuran aktual | Ctrl+0 atau klik persentase |
+| Sesuaikan lebar atau halaman | View → Fit to width atau Fit to page |
+| Putar searah jarum jam | Ctrl+R |
+| Filter halaman per tab | Ikon lingkaran setengah terisi → Original, Sepia, Dark |
+| Tema aplikasi | Ikon matahari atau bulan |
+
+Pada macOS gunakan Command untuk pintasan dokumen. Setiap tab memiliki posisi baca, zoom, rotasi, dan filter sendiri.
+
+Satu profil memakai satu jendela. Membuka PDF lain dari Explorer atau CLI menambahkan tab. Jika path yang sama sudah terbuka, PDFast mengaktifkan tab tersebut. Riwayat mencakup 10 dokumen terakhir yang berhasil dibuka, berikut halaman, posisi, zoom, dan rotasi. Tema serta mode zoom terakhir juga disimpan. Di Windows data ini berupa teks lokal di `%LOCALAPPDATA%\PDFast\history.tsv`. Gunakan `PDFAST_PROFILE_DIR` untuk profil terpisah.
+
+Dialog cetak Windows mendukung semua halaman atau satu rentang. PDFast mencetak warna asli mengikuti rotasi tab. Filter baca, seleksi, dan sorotan pencarian hanya muncul di layar. Lihat [fitur dan hasil pengukuran Fase 2.5](docs/PHASE25.md).
+
+Pencarian mengabaikan kapitalisasi dan merapatkan spasi termasuk pergantian baris dalam satu halaman. Hasil aktif berwarna oranye dan hasil lain kuning. Seleksi teks berwarna biru. Klik thumbnail di **Pages** atau entri bookmark di **Contents** untuk berpindah halaman. Panel bisa diubah lebarnya. PDF gambar tanpa teks memerlukan OCR di luar aplikasi.
+
+## Implementasi
+
+- `crates/pdf-core` memuat dokumen, memeriksa ukuran, dan merender halaman atau tile dengan `hayro::render_into`. Hayro 0.10 menggunakan rasterizer Rust `vello_cpu`.
+- `crates/pdf-windows` membatasi pemanggilan Win32 melalui `windows-sys` untuk dialog dan antrean cetak, izin fokus jendela, dan pendaftaran aplikasi atas pilihan pengguna. Parser dan UI tetap memakai `forbid(unsafe_code)`.
+- `crates/pdf-app` mengelola jendela, tab, input, worker Rayon, balasan crossbeam, dan cache tekstur LRU. Maksimal dua permintaan render aktif atau menunggu. Worker merender langsung ke buffer RGBA milik egui.
+- Zoom hingga 150% memakai satu bitmap per halaman jika ukurannya aman. Zoom lebih besar atau halaman yang melewati batas bitmap memakai tile hingga 512 × 512 piksel fisik. Halaman yang terlihat diprioritaskan, lalu halaman sebelum dan sesudahnya. Untuk halaman bertile, hanya baris terdekat pada halaman tetangga yang dimuat lebih awal.
+- Saat zoom dengan roda mouse, posisi dan skala mengikuti input memakai pratinjau. Aplikasi mulai merender resolusi akhir setelah jeda input 65 ms.
+- Batas file 512 MiB, 20.000 halaman, dan maksimal 4.194.304 piksel per bitmap keluaran. Cache tekstur mengikuti ukuran halaman dan tile yang diperlukan dalam rentang 8–150 MiB. Batas ini tidak mencakup seluruh alokasi internal decoder, driver grafis, atau total memori beberapa tab.
+- Profil release menggunakan thin LTO, strip, dan `panic = "unwind"` agar panic saat parsing atau rendering dapat ditangani pada worker. Proses tidak terisolasi dalam sandbox terpisah. Kegagalan alokasi memori tetap dapat menghentikan aplikasi.
+
+- Ekstraksi posisi karakter memakai glyph Unicode Hayro. Indeks spasial R-tree dibatasi empat halaman pada tab aktif. Pencarian di worker membaca halaman satu per satu dan menyimpan posisi hasil saja. Egui meneruskan perintah salin ke clipboard sistem.
+- Sidebar memuat thumbnail yang terlihat sesuai kebutuhan dengan maksimum 12 tekstur. Render thumbnail dan halaman dengan XObject berbagi batas satu proses dekode sekaligus.
+
+Lihat [PRD](docs/PRD.md), [arsitektur](docs/ARCHITECTURE.md), dan [hasil serta batasan Fase 2](docs/PHASE2.md).
+
+## Verifikasi
+
+Untuk perbandingan dengan Fase 1, lihat [kesiapan pemakaian harian](docs/DAILY_USE.md) untuk hasil pengujian PDF teks, JPEG, beberapa tab, serta siklus buka dan tutup.
+
+Untuk mengukur RAM dan waktu frame di Windows, lihat [panduan dan hasil benchmark](docs/BENCHMARK.md).
+Rincian penggunaan RAM grafis, UI, parser, renderer, dan worker tersedia di [profil memori per komponen](docs/MEMORY_PROFILE.md).
+Lihat [evaluasi wgpu dan DX12](docs/DX12_EVALUATION.md) untuk perbandingan batas descriptor, penggunaan ulang tekstur, dan RAM setelah tab ditutup.
+
+```powershell
+cargo fmt --all -- --check
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+```
+
+PDF sintetis di `crates/pdf-core/tests/fixtures` memakai password uji `reader` untuk RC4-128, AES-128, dan AES-256. Tes juga membandingkan hasil render sebagian dengan piksel halaman penuh, memeriksa rotasi, filter, batas input, konversi koordinat, dan cakupan tile.
