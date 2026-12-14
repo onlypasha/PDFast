@@ -62,11 +62,11 @@ Pencarian mengabaikan kapitalisasi dan merapatkan spasi termasuk pergantian bari
 
 - `crates/pdf-core` memuat dokumen, memeriksa ukuran, dan merender halaman atau tile dengan `hayro::render_into`. Hayro 0.10 menggunakan rasterizer Rust `vello_cpu`.
 - `crates/pdf-windows` membatasi pemanggilan Win32 melalui `windows-sys` untuk dialog dan antrean cetak, izin fokus jendela, dan pendaftaran aplikasi atas pilihan pengguna. Parser dan UI tetap memakai `forbid(unsafe_code)`.
-- `crates/pdf-app` mengelola jendela, tab, input, worker Rayon, balasan crossbeam, dan cache tekstur LRU. Maksimal dua permintaan render aktif atau menunggu. Worker merender langsung ke buffer RGBA milik egui.
+- `crates/pdf-app` mengelola jendela, input, hingga delapan tab dan cache tekstur LRU. Setiap dokumen diproses terpisah dengan executable yang sama. Worker Rayon mengirim permintaan lewat pipe dan menerima piksel langsung ke buffer RGBA egui. Kata sandi dikirim melalui pipe saat membuka file.
 - Zoom hingga 150% memakai satu bitmap per halaman jika ukurannya aman. Zoom lebih besar atau halaman yang melewati batas bitmap memakai tile hingga 512 × 512 piksel fisik. Halaman yang terlihat diprioritaskan, lalu halaman sebelum dan sesudahnya. Untuk halaman bertile, hanya baris terdekat pada halaman tetangga yang dimuat lebih awal.
 - Saat zoom dengan roda mouse, posisi dan skala mengikuti input memakai pratinjau. Aplikasi mulai merender resolusi akhir setelah jeda input 65 ms.
-- Batas file 512 MiB, 20.000 halaman, dan maksimal 4.194.304 piksel per bitmap keluaran. Cache tekstur mengikuti ukuran halaman dan tile yang diperlukan dalam rentang 8–150 MiB. Batas ini tidak mencakup seluruh alokasi internal decoder, driver grafis, atau total memori beberapa tab.
-- Profil release menggunakan thin LTO, strip, dan `panic = "unwind"` agar panic saat parsing atau rendering dapat ditangani pada worker. Proses tidak terisolasi dalam sandbox terpisah. Kegagalan alokasi memori tetap dapat menghentikan aplikasi.
+- Batas file 512 MiB, 20.000 halaman, dan maksimal 4.194.304 piksel per bitmap keluaran. Cache tekstur mengikuti kebutuhan halaman dan tile dalam rentang 8–48 MiB.
+- Di Windows, Job Object membatasi memori komit proses PDF hingga 96 MiB ditambah ukuran file. Bila proses gagal atau permintaan melewati 12 detik, aplikasi menampilkan pesan di tab tersebut. Batas ini berlaku untuk pemrosesan PDF di aplikasi desktop. Lihat [cakupan, pengujian dan batas keamanan Fase 3](docs/PHASE3.md).
 
 - Ekstraksi posisi karakter memakai glyph Unicode Hayro. Indeks spasial R-tree dibatasi empat halaman pada tab aktif. Pencarian di worker membaca halaman satu per satu dan menyimpan posisi hasil saja. Egui meneruskan perintah salin ke clipboard sistem.
 - Sidebar memuat thumbnail yang terlihat sesuai kebutuhan dengan maksimum 12 tekstur. Render thumbnail dan halaman dengan XObject berbagi batas satu proses dekode sekaligus.

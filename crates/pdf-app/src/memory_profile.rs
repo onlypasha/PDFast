@@ -69,6 +69,11 @@ fn path() -> PathBuf {
 }
 
 fn main() -> eframe::Result {
+    #[cfg(not(test))]
+    if worker::enter_worker() {
+        return Ok(());
+    }
+
     // Initialize both stdio streams before recording the first baseline.
     let _ = io::stdin();
     let _ = io::stdout();

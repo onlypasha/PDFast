@@ -1,7 +1,13 @@
+#[cfg(not(test))]
+mod isolated;
 use crate::cache::Key;
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use eframe::egui::{ColorImage, Context};
-use pdf_core::{Bookmark, Document, OpenError, PageText, Position, SearchResults, Tile};
+#[cfg(not(test))]
+pub use isolated::{Document, FAILURE, enter_worker};
+#[cfg(test)]
+pub use pdf_core::Document;
+use pdf_core::{Bookmark, OpenError, PageText, Position, SearchResults, Tile};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
@@ -29,7 +35,7 @@ pub struct Worker {
 
 impl Worker {
     pub fn new(ctx: &Context) -> Self {
-        let (tx, rx) = unbounded();
+        let (tx, rx) = bounded(12);
         Self {
             image_decode: Default::default(),
             pool: rayon::ThreadPoolBuilder::new()

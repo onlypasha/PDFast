@@ -10,6 +10,11 @@ mod ui;
 mod worker;
 
 fn main() -> eframe::Result {
+    #[cfg(not(test))]
+    if worker::enter_worker() {
+        return Ok(());
+    }
+
     let benchmark = std::env::args_os()
         .nth(1)
         .is_some_and(|a| a == "--benchmark");

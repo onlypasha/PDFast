@@ -49,7 +49,7 @@ def fixtures():
 
 
 def session(i, first):
-    env = dict(os.environ, WGPU_BACKEND='dx12')
+    env = dict(os.environ, WGPU_BACKEND='dx12', PDFAST_PROFILE_WORKERS='1')
     samples, phase, events = [], ['starting'], []
     start = time.perf_counter()
     with subprocess.Popen([EXE, FOLDER / f'{first}.pdf'], env=env, text=True,
@@ -61,6 +61,8 @@ def session(i, first):
             parts = line.strip().split(',')
             if parts[0] == 'phase':
                 phase[0] = parts[2]
+            elif parts[0] == 'worker':
+                phase.append(int(parts[1]))
             elif parts[0] == 'settled':
                 elapsed = (time.perf_counter() - start) * 1000
                 events.append((*parts[1:], elapsed))
@@ -71,7 +73,7 @@ def session(i, first):
             raise RuntimeError(f'Incomplete test for {first}, run {i}, last event {events[-1:]}')
     with (FOLDER / f'{first}-{i}-memory.csv').open('w', newline='') as f:
         writer = csv.writer(f)
-        writer.writerow(['step', 'seconds', 'private_ws', 'total_ws', 'commit', 'peak_total'])
+        writer.writerow(['step', 'seconds', 'private_ws', 'total_ws', 'commit', 'peak_total','viewer_private_ws','worker_private_ws'])
         writer.writerows(samples)
     for stage, step, tabs, tiles, elapsed in events:
         selected = [r[2] for r in samples if r[0] == step and r[2]]

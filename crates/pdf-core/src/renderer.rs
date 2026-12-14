@@ -10,7 +10,9 @@ use hayro::{
 
 pub const TILE: u32 = 512;
 
-#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(
+    Default, Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Filter {
     #[default]
     Original,
@@ -18,7 +20,7 @@ pub enum Filter {
     Sepia,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Tile {
     pub page: usize,
     pub turns: u8,
@@ -44,7 +46,7 @@ impl Tile {
 
 impl Document {
     pub fn render(&self, tile: Tile) -> Option<Vec<u8>> {
-        if !tile.valid() {
+        if !tile.valid() || !self.permitted(tile.page) {
             return None;
         }
         let mut rgba = vec![0; (tile.size[0] * tile.size[1] * 4) as usize];
@@ -54,7 +56,10 @@ impl Document {
 
     /// Fill an exact-size caller-owned RGBA buffer without a second pixmap.
     pub fn render_into(&self, tile: Tile, rgba: &mut [u8]) -> Option<()> {
-        if !tile.valid() {
+        if !tile.valid()
+            || rgba.len() != (tile.size[0] * tile.size[1] * 4) as usize
+            || !self.permitted(tile.page)
+        {
             return None;
         }
         let target = PixmapMut::new(tile.size[0] as u16, tile.size[1] as u16, rgba)?;

@@ -4,6 +4,7 @@ use std::{fs::File, io::Read, path::Path};
 
 pub struct Document {
     pub(crate) pdf: Pdf,
+    pub(crate) checks: Vec<std::sync::OnceLock<bool>>,
     // None reserves space for an invalid page so page numbers stay stable.
     pub sizes: Vec<Option<[f32; 2]>>,
 }
@@ -16,7 +17,7 @@ pub enum OpenError {
 
 impl Document {
     pub fn open(path: &Path, password: &str) -> Result<Self, OpenError> {
-        let file = File::open(path)
+        let mut file = File::open(path)
             .map_err(|_| OpenError::Failed("Check the file location and access permissions."))?;
         let meta = file
             .metadata()
@@ -27,10 +28,17 @@ impl Document {
         if meta.len() > MAX_FILE {
             return Err(OpenError::Failed("This file exceeds the 512 MB limit."));
         }
-        let mut data = Vec::with_capacity(meta.len() as usize);
-        file.take(MAX_FILE + 1)
-            .read_to_end(&mut data)
+        let mut data = Vec::new();
+        data.try_reserve_exact(meta.len() as usize)
+            .map_err(|_| OpenError::Failed("Insufficient memory to open this PDF."))?;
+        data.resize(meta.len() as usize, 0);
+        file.read_exact(&mut data)
             .map_err(|_| OpenError::Failed("Could not read the file."))?;
+        if file.read(&mut [0]).ok() != Some(0) {
+            return Err(OpenError::Failed(
+                "File changed while opening. Please retry.",
+            ));
+        }
         Self::parse(data, password)
     }
 
@@ -49,7 +57,7 @@ impl Document {
             return Err(OpenError::Failed("This PDF has no pages."));
         }
         if pdf.pages().len() > MAX_PAGES {
-            return Err(OpenError::Failed("This PDF exceeds the 20,000 page limit."));
+            return Err(OpenError::Failed(TOO_MANY_PAGES));
         }
         let sizes = pdf
             .pages()
@@ -62,6 +70,7 @@ impl Document {
                     .then_some([w, h])
             })
             .collect();
-        Ok(Self { pdf, sizes })
+        let checks = (0..pdf.pages().len()).map(|_| Default::default()).collect();
+        Ok(Self { pdf, sizes, checks })
     }
 }

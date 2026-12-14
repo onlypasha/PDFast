@@ -109,11 +109,13 @@ Karena `egui` adalah *Immediate-Mode GUI* yang memanggil `update()` setiap *fram
 
 * **Hard Resource Caps:**
 
-  * Batas ukuran file maksimal (default: 512 MB).
+  * Ukuran file maksimal 512 MiB.
 
   * Batas maksimal halaman (default: 20.000 halaman).
 
-  * Batas dimensi *bitmap* per permintaan render untuk mencegah *integer overflow* atau *OOM* dari file PDF yang sengaja dimanipulasi (*PDF Bomb*).
+  * Batas bitmap keluaran 4.194.304 piksel dan sisi 4.096 piksel. Gambar sumber dibatasi hingga 16.777.216 piksel dan sisi 8.192 piksel.
+
+  * Setiap dokumen diproses di proses anak terpisah. Di Windows, aplikasi memasang Job Object sebelum mengirim path dan kata sandi lewat pipe. Kuota memori komit per proses adalah ukuran file ditambah 96 MiB. Aplikasi menghentikan proses yang tidak menyelesaikan satu permintaan dalam 12 detik. Lihat [batas pemrosesan dan hasil pengujian Fase 3](PHASE3.md).
 
 ## 6. Konfigurasi Build Rilis (Optimasi Ukuran & Kecepatan)
 

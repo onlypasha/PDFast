@@ -1,5 +1,6 @@
+use crate::worker::Document;
 use eframe::egui::Context;
-use pdf_core::{Document, Filter, Tile};
+use pdf_core::{Filter, Tile};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},

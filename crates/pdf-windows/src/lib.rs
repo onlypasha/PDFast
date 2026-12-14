@@ -17,6 +17,42 @@ use windows_sys::Win32::{
     },
 };
 
+/// The parent owns this handle. Attach before sending any file or password.
+/// A worker cannot create child processes, and exits if the viewer disappears.
+pub fn contain_worker(
+    child: &std::process::Child,
+    bytes: usize,
+) -> io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::*;
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+        | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+    limits.BasicLimitInformation.ActiveProcessLimit = 1;
+    limits.ProcessMemoryLimit = bytes;
+    // SAFETY: Job is unnamed and non-inheritable, ownership transfers once.
+    // Both handles and the typed input buffer live through these synchronous calls.
+    unsafe {
+        let raw = CreateJobObjectW(null(), null());
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let guard = OwnedHandle::from_raw_handle(raw);
+        if SetInformationJobObject(
+            raw,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) == 0
+            || AssignProcessToJobObject(raw, child.as_raw_handle()) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(guard)
+    }
+}
+
 pub fn allow_focus(pid: u32) {
     if pid != 0 && pid != u32::MAX {
         // SAFETY: Takes only a process ID, no borrowed pointers.
@@ -316,4 +352,29 @@ fn fit_center_and_join_bands_with_unequal_dpi() {
     assert_eq!(first, [75, 0, 2250, 960]);
     assert_eq!(first[1] + first[3], last[1]);
     assert_eq!(last[1] + last[3], 6000);
+}
+
+#[test]
+fn worker_commit_ceiling_is_enforced_by_windows() {
+    use std::{
+        io::{Read, Write},
+        process::{Command, Stdio},
+    };
+    const MARKER: &str = "PDFAST_TEST_LIMIT";
+    if std::env::var_os(MARKER).is_some() {
+        let mut ready = [0];
+        std::io::stdin().read_exact(&mut ready).unwrap();
+        let mut data = Vec::<u8>::new();
+        assert!(data.try_reserve_exact(64 * 1024 * 1024).is_err());
+        return;
+    }
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "worker_commit_ceiling_is_enforced_by_windows"])
+        .env(MARKER, "1")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _guard = contain_worker(&child, 32 * 1024 * 1024).unwrap();
+    child.stdin.take().unwrap().write_all(&[1]).unwrap();
+    assert!(child.wait().unwrap().success());
 }

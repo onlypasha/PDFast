@@ -2582,7 +2582,7 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "pdf-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "crossbeam-channel",
@@ -2595,6 +2595,7 @@ dependencies = [
  "pollster",
  "rayon",
  "rfd",
+ "rlimit",
  "semver",
  "serde",
  "serde_json",
@@ -2606,15 +2607,18 @@ dependencies = [
 
 [[package]]
 name = "pdf-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "flate2",
  "hayro",
  "rstar",
+ "serde",
+ "zune-jpeg",
 ]
 
 [[package]]
 name = "pdf-windows"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
@@ -3045,6 +3049,15 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "rlimit"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7043b63bd0cd1aaa628e476b80e6d4023a3b50eb32789f2728908107bd0c793a"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

@@ -13,6 +13,11 @@ use eframe::egui;
 use std::{path::PathBuf, time::Instant};
 
 fn main() -> eframe::Result {
+    #[cfg(not(test))]
+    if worker::enter_worker() {
+        return Ok(());
+    }
+
     eframe::run_native(
         "PDFast",
         native::options(),

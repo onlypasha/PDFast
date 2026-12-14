@@ -1,3 +1,4 @@
+use crate::worker::Document;
 #[cfg(windows)]
 mod printing;
 pub mod profile;
@@ -9,7 +10,7 @@ use crate::{
     worker::{Reply, Worker},
 };
 use eframe::egui::*;
-use pdf_core::{Document, OpenError};
+use pdf_core::OpenError;
 use std::{path::PathBuf, sync::Arc};
 
 pub enum State {
@@ -98,6 +99,10 @@ impl App {
                 }
                 return;
             }
+        }
+        if self.tabs.len() >= 8 {
+            self.notice = Some("Up to 8 PDFs can be open. Close a tab to continue.");
+            return;
         }
         self.next_id += 1;
         self.worker.open(self.next_id, path.clone(), String::new());
@@ -294,6 +299,14 @@ impl App {
                         }
                     }
                 }
+            }
+        }
+        #[cfg(not(test))]
+        for tab in &mut self.tabs {
+            if matches!(&tab.state, State::Ready(doc) if doc.failed()) {
+                tab.state = State::Error(crate::worker::FAILURE);
+                tab.view = Reading::default();
+                self.cache.close(tab.id);
             }
         }
     }

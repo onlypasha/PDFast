@@ -9,7 +9,7 @@ pub fn options() -> eframe::NativeOptions {
         let mut device = descriptor(adapter);
         // DX12 reserves the shader-visible heap up front. Only 512 cached
         // textures plus egui and a few in-flight frames need descriptors.
-        device.required_limits.max_non_sampler_bindings = 8192;
+        device.required_limits.max_non_sampler_bindings = 2048;
         device.memory_hints = wgpu::MemoryHints::MemoryUsage;
         device
     });

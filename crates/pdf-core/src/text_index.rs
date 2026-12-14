@@ -1,5 +1,5 @@
 //! Extract in the same cropped, top-left coordinate space as the renderer.
-use crate::Document;
+use crate::{Document, security::*};
 use hayro::hayro_interpret::{
     BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
     InterpreterCache, SoftMask, TransformExt,
@@ -17,27 +17,41 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct Position {
     pub page: usize,
     pub byte: usize,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Hit {
     pub page: usize,
     pub bytes: Range<usize>,
 }
 
 type Region = GeomWithData<Rectangle<[f32; 2]>, usize>;
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct PageText {
     pub text: String,
     glyphs: Vec<(Range<usize>, [f32; 4])>,
+    #[serde(skip)]
     index: RTree<Region>,
     pub truncated: bool,
 }
 
 impl PageText {
+    pub fn rebuild_index(&mut self) {
+        self.index = RTree::bulk_load(
+            self.glyphs
+                .iter()
+                .enumerate()
+                .map(|(i, (_, [x, y, r, b]))| {
+                    GeomWithData::new(Rectangle::from_corners([*x, *y], [*r, *b]), i)
+                })
+                .collect(),
+        );
+    }
     pub fn caret(&self, point: [f32; 2], snap: bool) -> Option<usize> {
         let entry = self.index.nearest_neighbor(&point)?;
         let (span, [x, y, r, b]) = &self.glyphs[entry.data];
@@ -89,7 +103,7 @@ fn fold(text: &str) -> (String, Vec<usize>) {
     (normalized, offsets)
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct SearchResults {
     pub hits: Vec<Hit>,
     pub has_text: bool,
@@ -98,10 +112,47 @@ pub struct SearchResults {
 
 impl Document {
     pub fn page_text(&self, page: usize) -> PageText {
+        let mut text = self.unindexed_text(page);
+        text.rebuild_index();
+        text
+    }
+    pub fn unindexed_text(&self, page: usize) -> PageText {
         self.extract(page, true)
     }
+    pub fn permitted(&self, page: usize) -> bool {
+        let Some(checked) = self.checks.get(page) else {
+            return false;
+        };
+        *checked.get_or_init(|| {
+            let Some([w, h]) = self.sizes[page] else {
+                return false;
+            };
+            let source = &self.pdf.pages()[page];
+            if check_page(source).is_none() {
+                return false;
+            }
+            let mut sink = Collector {
+                check_only: true,
+                ..Default::default()
+            };
+            let mut state = Context::new(
+                source.initial_transform(true).to_kurbo(),
+                Rect::new(0., 0., w.into(), h.into()),
+                &InterpreterCache::new(),
+                source.xref(),
+                Default::default(),
+            );
+            interpret_page(source, &mut state, &mut sink);
+            !sink.blocked
+        })
+    }
     fn extract(&self, page: usize, spatial: bool) -> PageText {
-        let Some(Some([w, h])) = self.sizes.get(page).copied() else {
+        let Some(Some([w, h])) = self
+            .sizes
+            .get(page)
+            .copied()
+            .filter(|_| self.permitted(page))
+        else {
             return PageText {
                 truncated: true,
                 ..Default::default()
@@ -124,28 +175,28 @@ impl Document {
         }));
         let mut output = sink.page;
         output.truncated |= result.is_err();
-        if spatial {
-            output.index = RTree::bulk_load(
-                output
-                    .glyphs
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (_, [x, y, r, b]))| {
-                        GeomWithData::new(Rectangle::from_corners([*x, *y], [*r, *b]), i)
-                    })
-                    .collect(),
-            );
-        }
         output
     }
 
     pub fn search(&self, query: &str, cancelled: impl Fn() -> bool) -> SearchResults {
+        self.search_pages(query, 0..self.sizes.len(), cancelled)
+    }
+    pub fn search_pages(
+        &self,
+        query: &str,
+        pages: Range<usize>,
+        cancelled: impl Fn() -> bool,
+    ) -> SearchResults {
         let mut results = SearchResults::default();
+        if query.len() > 1024 {
+            results.incomplete = true;
+            return results;
+        }
         let (needle, _) = fold(query.trim());
         if needle.is_empty() {
             return results;
         }
-        for page in 0..self.sizes.len() {
+        for page in pages.start..pages.end.min(self.sizes.len()) {
             if cancelled() {
                 break;
             }
@@ -154,7 +205,7 @@ impl Document {
             results.incomplete |= content.truncated;
             let (text, offsets) = fold(&content.text);
             for (i, _) in text.match_indices(&needle) {
-                if results.hits.len() == 25_000 {
+                if results.hits.len() == MAX_HITS {
                     results.incomplete = true;
                     return results;
                 }
@@ -169,6 +220,9 @@ impl Document {
     }
 
     pub fn selection(&self, first: Position, last: Position) -> Option<String> {
+        if last.page >= self.sizes.len() || last < first {
+            return None;
+        }
         let mut out = String::new();
         for page in first.page..=last.page {
             let text = self.extract(page, false);
@@ -179,7 +233,7 @@ impl Document {
             if !out.is_empty() {
                 out.push('\n');
             }
-            if out.len() + part.len() > 4 * 1024 * 1024 {
+            if out.len() + part.len() > MAX_COPY {
                 return None;
             }
             out.push_str(part);
@@ -197,6 +251,10 @@ impl Document {
 
 #[derive(Default)]
 struct Collector {
+    check_only: bool,
+    blocked: bool,
+    pixels: u64,
+    operations: usize,
     page: PageText,
     spatial: bool,
     previous: Option<[f32; 4]>,
@@ -205,6 +263,11 @@ struct Collector {
 
 impl<'a> Device<'a> for Collector {
     fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, mode: &DrawMode) {
+        if self.check_only {
+            self.operations = self.operations.saturating_add(run.glyphs().len());
+            self.blocked |= self.operations > 500_000;
+            return;
+        }
         let Some(first) = run.glyphs().first() else {
             return;
         };
@@ -218,7 +281,7 @@ impl<'a> Device<'a> for Collector {
         }
         self.last_fill = matches!(mode, DrawMode::Fill(_)).then_some(key);
         for glyph in run.glyphs() {
-            if self.page.text.len() >= 65536 {
+            if self.page.text.len() >= MAX_TEXT || self.page.glyphs.len() >= MAX_GLYPHS {
                 self.page.truncated = true;
                 break;
             }
@@ -243,6 +306,14 @@ impl<'a> Device<'a> for Collector {
             }
             let [x, y, _, b] = bounds;
             let text = &mut self.page.text;
+            let len = match &value {
+                BfString::Char(c) => c.len_utf8(),
+                BfString::String(s) => s.len(),
+            };
+            if text.len() + 1 + len > MAX_TEXT {
+                self.page.truncated = true;
+                break;
+            }
             if let Some([_, top, right, bottom]) = self.previous {
                 let height = (bottom - top).min(b - y);
                 if b.min(bottom) - y.max(top) < height * 0.35 {
@@ -262,7 +333,10 @@ impl<'a> Device<'a> for Collector {
             self.previous = Some(bounds);
         }
     }
-    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
+    fn draw_path(&mut self, path: &BezPath, _: DrawProps<'a>, _: &DrawMode) {
+        self.operations = self.operations.saturating_add(path.elements().len());
+        self.blocked |= self.operations > 500_000;
+    }
     fn push_clip_path(&mut self, _: &ClipPath) {}
     fn push_clip_rect(&mut self, _: &Rect) {}
     fn push_transparency_group(
@@ -274,7 +348,13 @@ impl<'a> Device<'a> for Collector {
         _: bool,
     ) {
     }
-    fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {}
+    fn draw_image(&mut self, image: Image<'a, '_>, _: ImageDrawProps<'a>) {
+        // Includes inline images and repeated draws, even when a tile is tiny.
+        self.pixels = self
+            .pixels
+            .saturating_add(image_pixels(image.width(), image.height()).unwrap_or(u64::MAX));
+        self.blocked |= self.pixels > MAX_DRAW_PIXELS;
+    }
     fn pop_clip(&mut self) {}
     fn pop_transparency_group(&mut self) {}
 }

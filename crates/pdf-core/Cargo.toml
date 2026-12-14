@@ -4,5 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+flate2 = "1"
+zune-jpeg = { version = "0.5", default-features = false }
 hayro = "0.10"
 rstar = "0.12"

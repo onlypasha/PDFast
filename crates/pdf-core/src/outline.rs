@@ -2,7 +2,7 @@ use crate::Document;
 use hayro::hayro_syntax::object::{self, Array, Dict, Object, ObjectIdentifier};
 use std::collections::{HashMap, HashSet};
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Bookmark {
     pub title: String,
     pub page: Option<usize>,
@@ -63,6 +63,7 @@ impl Document {
                 if let Some(n) = dict
                     .get::<Object<'_>>(&key)
                     .and_then(|v| destination(v, &pages))
+                    && key.as_ref().len() <= 256
                 {
                     names.insert(key.as_ref().to_vec(), n);
                 }
@@ -97,6 +98,7 @@ impl Document {
                         if let Some(n) = pairs
                             .next::<Object<'_>>()
                             .and_then(|d| destination(d, &pages))
+                            && key.as_bytes().len() <= 256
                         {
                             names.insert(key.as_bytes().to_vec(), n);
                         }
@@ -105,6 +107,7 @@ impl Document {
             }
         }
         let mut result = Vec::new();
+        let mut remaining = 512 * 1024usize;
         let mut stack = vec![(first, 0)];
         let mut seen = HashSet::new();
         while let Some((item, depth)) = stack.pop() {
@@ -130,6 +133,10 @@ impl Document {
                 .get::<object::String<'_>>(b"Title")
                 .map(|s| title(&s))
                 .unwrap_or_else(|| "Untitled".into());
+            if title.len() > remaining {
+                break;
+            }
+            remaining -= title.len();
             result.push(Bookmark { title, page, depth });
             if let Some(next) = item.get::<Dict<'_>>(b"Next") {
                 stack.push((next, depth));

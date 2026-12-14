@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 pub type Key = (u64, Tile);
 const MIN_BUDGET: usize = 8 * 1024 * 1024;
+const MAX_BUDGET: usize = 48 * 1024 * 1024;
 
 pub struct Cache {
     textures: LruCache<Key, TextureHandle>,
@@ -42,21 +43,23 @@ impl Cache {
     // Size the working set from visible pixels and prefetch, not the whole
     // monitor. Avoid a repeated render/evict loop on high-DPI displays.
     pub fn set_working_set(&mut self, bytes: usize) {
-        self.budget = (bytes + 1024 * 1024).clamp(MIN_BUDGET, 150 * 1024 * 1024);
+        self.budget = bytes
+            .saturating_add(512 * 1024)
+            .clamp(MIN_BUDGET, MAX_BUDGET);
         self.trim(0, [0; 2]);
     }
-    fn trim(&mut self, incoming: usize, _size: [usize; 2]) -> Option<TextureHandle> {
-        #[cfg(feature = "dx12-eval")]
+    fn trim(&mut self, incoming: usize, size: [usize; 2]) -> Option<TextureHandle> {
         let mut recycle = None;
+        #[cfg(feature = "dx12-eval")]
+        let reuse = self.experiment.reuse;
         #[cfg(not(feature = "dx12-eval"))]
-        let recycle = None;
+        let reuse = true;
         while self.bytes + incoming > self.budget
             || self.textures.len() + usize::from(incoming != 0) > 512
         {
             if let Some((_, old)) = self.textures.pop_lru() {
                 self.bytes -= old.byte_size();
-                #[cfg(feature = "dx12-eval")]
-                if self.experiment.reuse && recycle.is_none() && old.size() == _size {
+                if reuse && recycle.is_none() && old.size() == size {
                     recycle = Some(old);
                 }
             } else {

@@ -1,8 +1,9 @@
 use super::{Palette, viewport::Reading};
+use crate::worker::Document;
 use crate::worker::Worker;
 use eframe::egui::*;
 use lru::LruCache;
-use pdf_core::{Bookmark, Document, Filter, Tile};
+use pdf_core::{Bookmark, Filter, Tile};
 use std::{num::NonZeroUsize, sync::Arc};
 
 pub struct Sidebar {

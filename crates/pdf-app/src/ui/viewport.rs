@@ -1,6 +1,7 @@
+use crate::worker::Document;
 use crate::{cache::Cache, worker::Worker};
 use eframe::egui::*;
-use pdf_core::{Document, Filter, TILE, Tile, security::fits_bitmap};
+use pdf_core::{Filter, TILE, Tile, security::fits_bitmap};
 use std::sync::Arc;
 
 const GAP: f32 = 18.;
@@ -350,7 +351,10 @@ pub fn show(
                     painter.text(
                         screen.intersect(ui.clip_rect()).center(),
                         Align2::CENTER_CENTER,
-                        format!("Could not display page {}", page + 1),
+                        format!(
+                            "Page {} unavailable (invalid or over the resource limit)",
+                            page + 1
+                        ),
                         FontId::proportional(15.),
                         Color32::GRAY,
                     );
@@ -376,8 +380,7 @@ pub fn show(
                 visible.expand2(vec2(0., 64.))
             } else {
                 // At high zoom the next page can be many screens away.
-                if view.scale > 1.5 && !visible.expand2(vec2(0., visible.height())).intersects(rect)
-                {
+                if view.scale > 1.5 && !visible.expand2(vec2(0., 128.)).intersects(rect) {
                     continue;
                 }
                 let y = if page < first {

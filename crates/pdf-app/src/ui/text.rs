@@ -1,8 +1,9 @@
 use super::{Palette, icons::Icon, toolbar::icon, viewport::Reading};
+use crate::worker::Document;
 use crate::worker::Worker;
 use eframe::egui::*;
 use lru::LruCache;
-use pdf_core::{Document, PageText, Position, SearchResults};
+use pdf_core::{PageText, Position, SearchResults};
 use std::{collections::HashSet, num::NonZeroUsize, sync::Arc};
 
 const PAGE_LIMIT: usize = 4;

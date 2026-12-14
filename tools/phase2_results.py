@@ -17,10 +17,10 @@ def summarize(scenario, repeats, expected, prefix='p2-final'):
             memory = list(csv.DictReader(f))
         if not any(row[:2] == ['gpu', 'Dx12'] for row in log):
             raise ValueError(f'Unexpected backend in {stem}')
-        if prefix in ('p25', 'budget'):
+        if prefix in ('p25', 'budget', 'p3', 'p3-budget'):
             if ['desktop', 'true'] not in log or not any(row[:2] == ['raster', 'true'] for row in log):
                 raise ValueError(f'Missing desktop/print exercise in {stem}')
-            if (['output', 'offscreen'] in log) != (prefix == 'budget'):
+            if (['output', 'offscreen'] in log) != prefix.endswith('budget'):
                 raise ValueError(f'Unexpected presentation mode in {stem}')
         found = [row for row in log if row[0] == 'find']
         if expected is None:
@@ -41,10 +41,16 @@ def summarize(scenario, repeats, expected, prefix='p2-final'):
         if phase == 'motion' and len(ms) != repeats * 900:
             raise ValueError('Missing motion frames')
         extra = {}
-        if prefix in ('p25', 'budget'):
+        if prefix.startswith('p3'):
+            peak = max(samples, key=lambda row: int(row['private_ws']))
+            extra.update(viewer_at_peak=int(peak['viewer_private_ws']),
+                         worker_at_peak=int(peak['worker_private_ws']))
+            if not extra['worker_at_peak']:
+                raise ValueError('No worker contribution to peak')
+        if prefix in ('p25', 'budget', 'p3', 'p3-budget'):
             raster = [float(row[4]) for row in events if row[0] == 'raster']
             extra.update(raster_min_ms=min(raster), raster_max_ms=max(raster))
-        if prefix == 'budget' and phase in (*moves, 'motion'):
+        if prefix.endswith('budget') and phase in (*moves, 'motion'):
             work = [float(row[2]) for row in events if row[0] == 'work' and row[1] in names]
             if len(work) != len(ms):
                 raise ValueError('Incomplete GPU timing data')
@@ -66,6 +72,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--phase25', action='store_true')
     parser.add_argument('--offscreen', action='store_true')
+    parser.add_argument('--phase3', action='store_true')
+    parser.add_argument('--repeat', type=int, default=1)
     args = parser.parse_args()
     desktop = args.phase25
     prefix = 'p25' if desktop else 'p2-final'
@@ -74,6 +82,9 @@ if __name__ == '__main__':
     if args.offscreen:
         prefix, name = 'budget', 'frame-budget.csv'
         scenarios = [('text', 1, 2000), ('scan', 1, 0)]
+    if args.phase3:
+        prefix, name = ('p3-budget','phase3-budget.csv') if args.offscreen else ('p3','phase3.csv')
+        scenarios = [('text', args.repeat, 2000), ('scan', args.repeat, 0)]
     results = [row for scenario in scenarios for row in summarize(*scenario, prefix=prefix)]
     with (FOLDER / name).open('w', newline='') as output:
         writer = csv.DictWriter(output, fieldnames=results[-1])

@@ -78,7 +78,7 @@ def main():
                 label = f'eval-{args.pages}-{variant}'
                 if not args.summarize:
                     os.environ['PDFAST_DX12_TEST'] = variant
-                    run(SimpleNamespace(exe=EXE, label=label, pdf=pdf), 'dx12', n + 1)
+                    run(SimpleNamespace(exe=EXE, label=label, pdf=pdf, desktop=False), 'dx12', n + 1)
                 rows = list(collect(label, n + 1, variant, args.pages))
                 if output is None:
                     output = csv.DictWriter(f, fieldnames=rows[0])

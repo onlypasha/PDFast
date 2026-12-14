@@ -34,11 +34,35 @@ def monitor(process, samples, phase):
     counters = Memory()
     counters.cb = ct.sizeof(counters)
     start = time.perf_counter()
-    while process.poll() is None:
-        if get_info(int(process._handle), ct.byref(counters), counters.cb):
-            samples.append((phase[0], time.perf_counter() - start, counters.private_ws,
-                            counters.ws, counters.private_commit, counters.peak_ws))
-        time.sleep(.025)
+    kernel.OpenProcess.argtypes = (wt.DWORD, wt.BOOL, wt.DWORD)
+    kernel.OpenProcess.restype = wt.HANDLE
+    kernel.CloseHandle.argtypes = (wt.HANDLE,)
+    handles = {}
+    peak = 0
+    try:
+        while process.poll() is None:
+            # Each PID is emitted before the parent sends the opening request.
+            for pid in phase[1:]:
+                if pid not in handles:
+                    handle = kernel.OpenProcess(0x0410, False, pid)
+                    if handle:
+                        handles[pid] = handle
+            if get_info(int(process._handle), ct.byref(counters), counters.cb):
+                parent = counters.private_ws
+                total, commit = counters.ws, counters.private_commit
+                worker = 0
+                for handle in handles.values():
+                    if get_info(handle, ct.byref(counters), counters.cb):
+                        worker += counters.private_ws
+                        total += counters.ws
+                        commit += counters.private_commit
+                peak = max(peak, total)
+                samples.append((phase[0], time.perf_counter() - start, parent + worker,
+                                total, commit, peak, parent, worker))
+            time.sleep(.025)
+    finally:
+        for handle in handles.values():
+            kernel.CloseHandle(handle)
 
 
 def percentile(data, q):
@@ -76,6 +100,8 @@ def measure(cmd, env, phase, samples, name, args):
             parts = line.strip().split(',')
             if parts[0] == 'phase':
                 phase[0] = parts[1]
+            elif parts[0] == 'worker':
+                phase.append(int(parts[1]))
             elif parts[0] == 'frame':
                 frames.setdefault(parts[1], []).append(float(parts[2]))
             elif parts[0] in ('gpu','result','error','coverage'):
@@ -87,10 +113,12 @@ def measure(cmd, env, phase, samples, name, args):
     (folder / (name+'.csv')).write_text(''.join(lines), encoding='utf-8')
     with (folder / (name+'-memory.csv')).open('w', newline='') as output:
         writer = csv.writer(output)
-        writer.writerow(['phase','elapsed_s','private_ws','total_ws','private_commit','peak_total_ws'])
+        writer.writerow(['phase','elapsed_s','private_ws','total_ws','private_commit','peak_total_ws','viewer_private_ws','worker_private_ws'])
         writer.writerows(samples)
     required = {'idle':90}
     if args.pdf:
+        if not any(s[7] for s in samples) or any(not s[7] for s in samples if s[0] in ('scroll','zoom','tiled_scroll')):
+            raise RuntimeError('Missing PDF worker memory samples')
         required.update(scroll=300,zoom=300,tiled_scroll=300)
     if (code or (args.desktop and 'desktop,true\n' not in lines) or not any(s[2] for s in samples)
             or any(len(frames.get(key, [])) != n for key,n in required.items())):

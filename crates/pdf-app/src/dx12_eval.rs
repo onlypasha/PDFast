@@ -11,6 +11,11 @@ use eframe::{egui, egui_wgpu};
 use std::sync::Arc;
 
 fn main() -> eframe::Result {
+    #[cfg(not(test))]
+    if worker::enter_worker() {
+        return Ok(());
+    }
+
     let variant = std::env::var("PDFAST_DX12_TEST").expect("use tools/evaluate_dx12.py");
     let mut options = native::options();
     let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup else {

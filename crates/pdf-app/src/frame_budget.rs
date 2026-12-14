@@ -19,6 +19,11 @@ use eframe::{
 use std::time::{Duration, Instant};
 
 fn main() {
+    #[cfg(not(test))]
+    if worker::enter_worker() {
+        return;
+    }
+
     let WgpuSetup::CreateNew(setup) = native::options().wgpu_options.wgpu_setup else {
         unreachable!()
     };
