@@ -76,7 +76,9 @@ Lihat [PRD](docs/PRD.md), [arsitektur](docs/ARCHITECTURE.md), dan [hasil serta b
 
 ## Verifikasi
 
-Lihat [pengujian v0.2.1](docs/PERFORMANCE_021.md) untuk penggunaan RAM delapan tab, penggantian tab berulang, waktu render dan biaya rasterisasi cetak.
+Pada v0.2.2, PDFast mendekode scan JPEG yang memenuhi syarat langsung ke RGBA. Cache layar memilih format per tile berdasarkan warna asli. Tile abu-abu opak memakai R8, area seragam cukup digambar sebagai bidang warna, dan gambar berwarna tetap mempertahankan warna aslinya. Cetak tetap menggunakan raster penuh tanpa pengurangan warna.
+
+Lihat [pengukuran RAM dan performa v0.2.2](docs/PERFORMANCE_022.md) dan [pembanding v0.2.1](docs/PERFORMANCE_021.md) untuk hasil delapan tab, scroll, zoom dan simulasi cetak.
 
 Untuk perbandingan dengan Fase 1, lihat [kesiapan pemakaian harian](docs/DAILY_USE.md) untuk hasil pengujian PDF teks, JPEG, beberapa tab, serta siklus buka dan tutup.
 

@@ -132,9 +132,8 @@ struct Stats {
     convert: std::time::Duration,
 }
 
-// Render up to four adjacent strips at once. Hayro decodes the source image
-// for each render, even if the output is clipped to a thin band. Keep the
-// driver writes and cancellation checks at the original 1 MiB granularity.
+// Batch image pages to avoid decoding an entire scan for each strip.
+// A vector page can use one strip in each process without that penalty.
 fn render(
     doc: &Document,
     page: usize,
@@ -152,13 +151,13 @@ fn render(
     let scale = 2.0f32.min(4096. / points[0].max(points[1]));
     let full = points.map(|n| (n * scale).round().clamp(1., 4096.) as u32);
     let rows = 262144 / full[0];
-    let batch = rows * 4;
+    let graphics = doc.has_external_graphics(page);
+    let batch = if graphics { rows * 4 } else { rows };
     let stride = full[0] as usize * 4;
     let mut pixels = Vec::new();
     pixels
         .try_reserve_exact(stride * batch.min(full[1]) as usize)
         .map_err(|_| "Insufficient memory to print this page.")?;
-    let graphics = doc.has_external_graphics(page);
     for y in (0..full[1]).step_by(batch as usize) {
         progress.check()?;
         let size = [full[0], batch.min(full[1] - y)];
@@ -226,7 +225,14 @@ fn raster_matches_whole_rotated_page_and_cancel_stops_between_strips() {
     })
     .unwrap();
     assert!(writes > 4);
-    assert_eq!(stats.calls, writes.div_ceil(4));
+    assert_eq!(
+        stats.calls,
+        if doc.has_external_graphics(0) {
+            writes.div_ceil(4)
+        } else {
+            writes
+        }
+    );
     for pixel in output.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }

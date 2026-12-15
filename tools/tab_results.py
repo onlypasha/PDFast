@@ -1,4 +1,5 @@
-"""Summarize the multi-tab and print traces described in docs/PERFORMANCE_021.md."""
+"""Validate and summarize the multi-tab and print traces for each release."""
+import argparse
 import csv
 from statistics import mean, median
 from benchmark import TARGET, percentile
@@ -42,9 +43,10 @@ def report(name):
     if not old:
         assert gpu or ['input_hz', '60'] in log
         assert all(int(r['live_workers']) == 1 for r in samples if r['phase'] in MOVES)
-        assert events('print_work')[0][1] == '2'
+        expected_calls = '8' if name.startswith('p22-') and name.endswith('text') else '2'
+        assert events('print_work')[0][1] == expected_calls
         assert float(next(r for r in events('result') if r[1] == 'zoom')[5]) > 1.5
-    if name == 'p21-switch':
+    if name.endswith('-switch'):
         assert switches == 80
         assert [int(r[2]) for r in events('switch')] == [(i + 7) % 8 for i in range(80)]
     peak = max(samples, key=lambda r: int(r['private_ws']))
@@ -76,10 +78,18 @@ def report(name):
 
 
 if __name__ == '__main__':
-    names = ('old8-text', 'old8-scan', 'p21-text', 'p21-scan', 'p21-switch',
-             'p21-budget-text', 'p21-budget-scan')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--version', choices=('021', '022'), default='021')
+    parser.add_argument('--repeat-text', action='store_true', help='Include the second native text run')
+    args = parser.parse_args()
+    version = args.version
+    names = ['old8-text', 'old8-scan'] if version == '021' else []
+    names.extend(f'p{version[1:]}-{suffix}' for suffix in
+                 ('text', 'scan', 'switch', 'budget-text', 'budget-scan'))
+    if args.repeat_text:
+        names.append(f'p{version[1:]}-repeat-text')
     rows = [report(name) for name in names]
-    with (FOLDER / 'tabs-021.csv').open('w', newline='') as output:
+    with (FOLDER / f'tabs-{version}.csv').open('w', newline='') as output:
         writer = csv.DictWriter(output, fieldnames=rows[0])
         writer.writeheader()
         writer.writerows(rows)

@@ -65,6 +65,7 @@ enum Metadata {
 #[derive(Serialize, Deserialize)]
 enum Request {
     Render(Tile),
+    Display(Tile),
     Text(usize),
     Outline,
     Search(String, usize),
@@ -148,7 +149,7 @@ fn serve() -> io::Result<()> {
     loop {
         let request: Request = recv(&mut input, MAX_REQUEST)?;
         match request {
-            Request::Render(tile) => {
+            Request::Render(tile) | Request::Display(tile) => {
                 if !tile.valid() || !doc.permitted(tile.page) {
                     output.write_all(&[0])?;
                 } else {
@@ -162,7 +163,14 @@ fn serve() -> io::Result<()> {
                     pixels.resize(bytes, 0);
                     if doc.render_into(tile, &mut pixels).is_some() {
                         output.write_all(&[1])?;
-                        output.write_all(&pixels)?;
+                        if matches!(request, Request::Display(_)) {
+                            let encoding = pdf_core::pixels::compact(&mut pixels, tile.size);
+                            output.write_all(&encoding.tag().to_le_bytes())?;
+                            let bytes = encoding.bytes(tile.size).ok_or_else(invalid)?;
+                            output.write_all(&pixels[..bytes])?;
+                        } else {
+                            output.write_all(&pixels)?;
+                        }
                     } else {
                         output.write_all(&[0])?;
                     }
@@ -331,6 +339,28 @@ impl Document {
                 None
             }
         }
+    }
+    pub fn display(&self, tile: Tile) -> Option<(pdf_core::pixels::Encoding, Vec<u8>)> {
+        if !tile.valid() || tile.page >= self.sizes.len() {
+            return None;
+        }
+        self.call(Request::Display(tile), |input| {
+            let mut status = [0];
+            input.read_exact(&mut status)?;
+            match status[0] {
+                0 => return Ok(None),
+                1 => {}
+                _ => return Err(invalid()),
+            }
+            let mut tag = [0; 2];
+            input.read_exact(&mut tag)?;
+            let encoding = pdf_core::pixels::Encoding::from_tag(u16::from_le_bytes(tag))
+                .ok_or_else(invalid)?;
+            let n = encoding.bytes(tile.size).ok_or_else(invalid)?;
+            let mut data = vec![0; n];
+            input.read_exact(&mut data)?;
+            Ok(Some((encoding, data)))
+        })?
     }
     pub fn render_into(&self, tile: Tile, pixels: &mut [u8]) -> Option<()> {
         if !tile.valid()

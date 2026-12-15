@@ -324,7 +324,7 @@ impl App {
                     self.cache.pending.remove(&key);
                     if self.tabs.iter().any(|t| t.id == key.0) {
                         if let Some(image) = image {
-                            self.cache.insert(ctx, key, image);
+                            self.cache.store(ctx, key, image);
                         } else {
                             self.cache.failed.insert((key.0, key.1.page));
                         }

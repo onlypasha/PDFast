@@ -63,6 +63,7 @@ fn main() {
     let ctx = Context::default();
     let mut frame = eframe::Frame::_new_kittest();
     let mut app = app::App::new(&ctx);
+    app.cache.enable_gpu(&device, &queue, format);
     assert!(!app.tabs.is_empty(), "Pass a PDF to tools/benchmark.py");
     let profile =
         std::env::var_os("PDFAST_BENCH_DESKTOP").expect("Pass --desktop for a temporary profile");
@@ -135,6 +136,9 @@ fn main() {
             deadline = now;
         }
     }
+    // The last motion interval has ended. Stop attributing log flushing
+    // and worker teardown to scrolling, including when stdout is buffered.
+    println!("phase,shutdown");
     for (phase, work) in samples {
         println!("work,{phase},{:.4}", work.as_secs_f64() * 1000.);
     }

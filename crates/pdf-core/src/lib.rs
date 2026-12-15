@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
 mod document;
+mod jpeg;
 mod outline;
+pub mod pixels;
 pub use outline::Bookmark;
 mod renderer;
 mod text_index;

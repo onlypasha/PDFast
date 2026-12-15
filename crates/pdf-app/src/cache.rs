@@ -1,20 +1,67 @@
-use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
+mod gpu;
+use eframe::egui::{
+    Color32, ColorImage, Context, Painter, Rect, TextureHandle, TextureOptions, pos2,
+};
 use lru::LruCache;
 use pdf_core::Tile;
+use pdf_core::pixels::Encoding;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 pub type Key = (u64, Tile);
 const MIN_BUDGET: usize = 8 * 1024 * 1024;
 const MAX_BUDGET: usize = 48 * 1024 * 1024;
 
 pub struct Cache {
-    textures: LruCache<Key, TextureHandle>,
+    textures: LruCache<Key, Texture>,
+    gpu: Option<gpu::Gpu>,
     bytes: usize,
     budget: usize,
     pub pending: HashSet<Key>,
     pub failed: HashSet<(u64, usize)>,
     #[cfg(feature = "dx12-eval")]
     pub experiment: UploadStats,
+}
+pub enum Upload {
+    Original(ColorImage),
+    Screen(Encoding, Vec<u8>),
+}
+pub enum Texture {
+    Original(TextureHandle),
+    Solid(Color32),
+    Screen(Arc<gpu::Image>),
+}
+impl Texture {
+    pub fn byte_size(&self) -> usize {
+        match self {
+            Self::Original(t) => t.byte_size(),
+            Self::Solid(_) => 4,
+            Self::Screen(img) => img.encoding.bytes(img.size).unwrap(),
+        }
+    }
+    pub fn draw(&self, painter: &Painter, rect: Rect) {
+        match self {
+            Self::Original(t) => {
+                painter.image(
+                    t.id(),
+                    rect,
+                    Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            }
+            Self::Solid(color) => {
+                painter.rect_filled(rect, 0., *color);
+            }
+            Self::Screen(img) => img.draw(painter, rect),
+        }
+    }
+    #[cfg(all(test, feature = "dx12-eval"))]
+    fn id(&self) -> eframe::egui::TextureId {
+        match self {
+            Self::Original(t) => t.id(),
+            _ => unreachable!(),
+        }
+    }
 }
 
 #[cfg(feature = "dx12-eval")]
@@ -29,6 +76,7 @@ impl Cache {
     pub fn new() -> Self {
         Self {
             textures: LruCache::unbounded(),
+            gpu: None,
             bytes: 0,
             budget: MIN_BUDGET,
             pending: HashSet::new(),
@@ -37,18 +85,33 @@ impl Cache {
             experiment: UploadStats::default(),
         }
     }
-    pub fn get(&mut self, key: &Key) -> Option<&TextureHandle> {
+    #[allow(dead_code)] // Legacy comparison examples intentionally keep the original backend.
+    pub fn enable_gpu(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) {
+        self.gpu = Some(gpu::Gpu::new(device, queue, format));
+    }
+    pub fn compact(&self) -> bool {
+        self.gpu.is_some()
+    }
+    pub fn get(&mut self, key: &Key) -> Option<&Texture> {
         self.textures.get(key)
     }
     // Size the working set from visible pixels and prefetch, not the whole
     // monitor. Avoid a repeated render/evict loop on high-DPI displays.
     pub fn set_working_set(&mut self, bytes: usize) {
-        self.budget = bytes
-            .saturating_add(512 * 1024)
-            .clamp(MIN_BUDGET, MAX_BUDGET);
+        let floor = if self.compact() {
+            2 * 1024 * 1024
+        } else {
+            MIN_BUDGET
+        };
+        self.budget = bytes.saturating_add(512 * 1024).clamp(floor, MAX_BUDGET);
         self.trim(0, [0; 2]);
     }
-    fn trim(&mut self, incoming: usize, size: [usize; 2]) -> Option<TextureHandle> {
+    fn trim(&mut self, incoming: usize, size: [usize; 2]) -> Option<Texture> {
         let mut recycle = None;
         #[cfg(feature = "dx12-eval")]
         let reuse = self.experiment.reuse;
@@ -57,9 +120,9 @@ impl Cache {
         while self.bytes + incoming > self.budget
             || self.textures.len() + usize::from(incoming != 0) > 512
         {
-            if let Some((_, old)) = self.textures.pop_lru() {
+            if let Some((key, old)) = self.textures.pop_lru() {
                 self.bytes -= old.byte_size();
-                if reuse && recycle.is_none() && old.size() == size {
+                if reuse && recycle.is_none() && key.1.size.map(|n| n as usize) == size {
                     recycle = Some(old);
                 }
             } else {
@@ -75,7 +138,7 @@ impl Cache {
         page: usize,
         turns: u8,
         filter: pdf_core::Filter,
-    ) -> Option<&TextureHandle> {
+    ) -> Option<&Texture> {
         let key = self.textures.iter().find_map(|(&(doc, candidate), _)| {
             (doc == id
                 && candidate.page == page
@@ -88,9 +151,33 @@ impl Cache {
         // batch of high-resolution tiles can evict it before the last arrives.
         self.textures.get(&key)
     }
+    pub fn store(&mut self, ctx: &Context, key: Key, reply: Upload) {
+        let (enc, data) = match reply {
+            Upload::Original(image) => return self.insert(ctx, key, image),
+            Upload::Screen(enc, data) => (enc, data),
+        };
+        let size = key.1.size;
+        let bytes = data.len();
+        let old = self.trim(bytes, size.map(|n| n as usize));
+        let texture = if enc == Encoding::Solid {
+            Texture::Solid(Color32::from_rgba_premultiplied(
+                data[0], data[1], data[2], data[3],
+            ))
+        } else {
+            let reuse = match old {
+                Some(Texture::Screen(image)) => Some(image),
+                _ => None,
+            };
+            Texture::Screen(self.gpu.as_ref().unwrap().upload(size, enc, &data, reuse))
+        };
+        self.bytes += bytes;
+        if let Some(old) = self.textures.put(key, texture) {
+            self.bytes -= old.byte_size();
+        }
+    }
     pub fn insert(&mut self, ctx: &Context, key: Key, image: ColorImage) {
         let bytes = image.pixels.len() * 4;
-        let handle = if let Some(mut old) = self.trim(bytes, image.size) {
+        let handle = if let Some(Texture::Original(mut old)) = self.trim(bytes, image.size) {
             // A full set() allocates a new GPU texture in egui-wgpu. A
             // same-size partial write preserves the texture and bind group.
             old.set_partial([0, 0], image, TextureOptions::LINEAR);
@@ -107,7 +194,7 @@ impl Cache {
             ctx.load_texture("PDF tile", image, TextureOptions::LINEAR)
         };
         self.bytes += bytes;
-        if let Some(old) = self.textures.put(key, handle) {
+        if let Some(old) = self.textures.put(key, Texture::Original(handle)) {
             self.bytes -= old.byte_size();
         }
     }

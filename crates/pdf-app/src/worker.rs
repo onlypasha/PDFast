@@ -1,6 +1,6 @@
 #[cfg(not(test))]
 mod isolated;
-use crate::cache::Key;
+use crate::cache::{Key, Upload};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use eframe::egui::{ColorImage, Context};
 #[cfg(not(test))]
@@ -17,7 +17,7 @@ use std::{
 pub enum Reply {
     Files(Vec<PathBuf>),
     Opened(u64, Result<Arc<Document>, OpenError>, bool),
-    Rendered(Key, Option<ColorImage>),
+    Rendered(Key, Option<Upload>),
     Text(u64, usize, Box<PageText>),
     Found(u64, usize, SearchResults),
     Copy(u64, Option<String>),
@@ -78,13 +78,13 @@ impl Worker {
             Reply::Opened(id, result.map(Arc::new), !password.is_empty())
         });
     }
-    pub fn render(&self, key: Key, doc: Arc<Document>) {
-        self.raster(key.0, key.1, doc, false);
+    pub fn render(&self, key: Key, doc: Arc<Document>, compact: bool) {
+        self.raster(key.0, key.1, doc, false, compact);
     }
     pub fn preview(&self, id: u64, tile: Tile, doc: Arc<Document>) {
-        self.raster(id, tile, doc, true);
+        self.raster(id, tile, doc, true, false);
     }
-    fn raster(&self, id: u64, tile: Tile, doc: Arc<Document>, preview: bool) {
+    fn raster(&self, id: u64, tile: Tile, doc: Arc<Document>, preview: bool, compact: bool) {
         let decode = self.image_decode.clone();
         let graphics = doc.has_external_graphics(tile.page);
         // Queued raster tasks must not keep a closed or dormant tab alive.
@@ -98,17 +98,38 @@ impl Worker {
                 // not run two such decodes for the sidebar and viewport.
                 let _guard = graphics.then(|| decode.lock().unwrap_or_else(|e| e.into_inner()));
                 let doc = document.upgrade()?;
+                #[cfg(not(test))]
+                if compact {
+                    let (enc, data) = doc.display(tile)?;
+                    return Some(Upload::Screen(enc, data));
+                }
                 let mut image = ColorImage::filled(
                     tile.size.map(|v| v as usize),
                     eframe::egui::Color32::TRANSPARENT,
                 );
                 doc.render_into(tile, bytemuck::cast_slice_mut(&mut image.pixels))?;
-                Some(image)
+                #[cfg(test)]
+                if compact {
+                    let pixels = bytemuck::cast_slice_mut(&mut image.pixels);
+                    let enc = pdf_core::pixels::compact(pixels, tile.size);
+                    return Some(Upload::Screen(
+                        enc,
+                        pixels[..enc.bytes(tile.size)?].to_vec(),
+                    ));
+                }
+                Some(Upload::Original(image))
             }))
             .ok()
             .flatten();
             if preview {
-                Reply::Preview(id, tile, image)
+                Reply::Preview(
+                    id,
+                    tile,
+                    image.map(|img| match img {
+                        Upload::Original(i) => i,
+                        _ => unreachable!(),
+                    }),
+                )
             } else {
                 Reply::Rendered((id, tile), image)
             }

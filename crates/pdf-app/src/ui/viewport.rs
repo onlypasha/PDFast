@@ -380,16 +380,28 @@ pub fn show(
                 view.text.request(id, page, doc, worker);
                 view.text.interact(ui, page, screen, size, view.turns);
             }
-            if doc.has_external_graphics(page) {
+            let graphics = doc.has_external_graphics(page);
+            if graphics {
                 // Bound outstanding image decodes even when a worker has
                 // already finished a tile that has not been uploaded yet.
                 render_limit = 1;
             }
+            // Scan tiles decode serially. Give the worker enough lead to
+            // complete a row before it crosses the viewport boundary.
+            let scan_tiles = graphics && view.scale > 1.5;
             let clip = if on_screen {
-                visible.expand2(vec2(0., 64.))
+                visible.expand2(vec2(0., if scan_tiles { 256. } else { 64. }))
             } else {
-                // At high zoom the next page can be many screens away.
-                if view.scale > 1.5 && !visible.expand2(vec2(0., 128.)).intersects(rect) {
+                // Warm a nearby edge. Keeping two additional full pages
+                // resident mid-scroll costs more than the visible pages.
+                let margin = if scan_tiles {
+                    320.
+                } else if view.scale > 1.5 {
+                    128.
+                } else {
+                    224.
+                };
+                if !visible.expand2(vec2(0., margin)).intersects(rect) {
                     continue;
                 }
                 let y = if page < first {
@@ -405,12 +417,7 @@ pub fn show(
                 }
                 using_preview = true;
                 if let Some(texture) = cache.preview(id, page, view.turns, view.filter) {
-                    painter.image(
-                        texture.id(),
-                        screen,
-                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                        Color32::WHITE,
-                    );
+                    texture.draw(painter, screen);
                     if let Some(size) = doc.sizes[page] {
                         view.text.paint(painter, page, screen, size, view.turns);
                     }
@@ -440,12 +447,7 @@ pub fn show(
                 if let Some(texture) = cache.preview(id, page, view.turns, view.filter) {
                     using_preview = true;
                     working_set += texture.byte_size();
-                    painter.image(
-                        texture.id(),
-                        screen,
-                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                        Color32::WHITE,
-                    );
+                    texture.draw(painter, screen);
                 } else if let Some(thumbnail) = view.sidebar.fallback(page, view.turns, view.filter)
                 {
                     // Reuse an existing page preview while sharper tiles arrive.
@@ -461,22 +463,20 @@ pub fn show(
                 }
             }
             for tile in batch {
-                working_set += tile.size[0] as usize * tile.size[1] as usize * 4;
                 let key = (id, tile);
                 if let Some(texture) = cache.get(&key) {
+                    working_set += texture.byte_size();
                     if on_screen {
                         let dest = tile_rect(screen, tile);
-                        painter.image(
-                            texture.id(),
-                            dest,
-                            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                            Color32::WHITE,
-                        );
+                        texture.draw(painter, dest);
                     }
-                } else if requests.len() + cache.pending.len() < render_limit
-                    && !cache.pending.contains(&key)
-                {
-                    requests.push(key);
+                } else {
+                    working_set += tile.size[0] as usize * tile.size[1] as usize * 4;
+                    if requests.len() + cache.pending.len() < render_limit
+                        && !cache.pending.contains(&key)
+                    {
+                        requests.push(key);
+                    }
                 }
             }
             if on_screen && let Some(size) = doc.sizes[page] {
@@ -489,7 +489,7 @@ pub fn show(
         }
         for key in requests {
             if cache.pending.insert(key) {
-                worker.render(key, doc.clone());
+                worker.render(key, doc.clone(), cache.compact());
             }
         }
         layout.page_at(visible.top() + visible.height().min(layout.pages[first].height()) * 0.35)

@@ -46,6 +46,10 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             let mut app = app::App::new(&cc.egui_ctx);
+            if let Some(gpu) = &cc.wgpu_render_state {
+                app.cache
+                    .enable_gpu(&gpu.device, &gpu.queue, gpu.target_format);
+            }
             if let Some(owner) = instance {
                 match owner.attach(&cc.egui_ctx) {
                     Ok((profile, task)) => {
