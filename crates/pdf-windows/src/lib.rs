@@ -1,5 +1,6 @@
 //! Native desktop boundary. No PDF parsing, paths from documents or UI logic here.
 #![cfg(windows)]
+pub mod sandbox;
 use std::{
     io,
     mem::size_of,
@@ -19,11 +20,11 @@ use windows_sys::Win32::{
 
 /// The parent owns this handle. Attach before sending any file or password.
 /// A worker cannot create child processes, and exits if the viewer disappears.
-pub fn contain_worker(
-    child: &std::process::Child,
+fn contain_worker(
+    child: &impl std::os::windows::io::AsRawHandle,
     bytes: usize,
 ) -> io::Result<std::os::windows::io::OwnedHandle> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::JobObjects::*;
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE

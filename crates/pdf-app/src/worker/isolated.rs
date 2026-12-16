@@ -6,17 +6,23 @@ use pdf_core::{
     Bookmark, Document as Engine, OpenError, PageText, Position, SearchResults, Tile, security::*,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+#[cfg(windows)]
+use std::fs::File as ChildStdin;
+#[cfg(windows)]
+use std::fs::File as ChildStdout;
+#[cfg(not(windows))]
+use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use std::{
     fs,
     io::{self, Read, Write},
-    path::{Path, PathBuf},
-    process::{ChildStdin, ChildStdout, Command, Stdio},
+    path::Path,
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
+
 const MIB: usize = 1024 * 1024;
 const WORKSPACE: usize = 96 * MIB;
 const TOTAL: usize = 896 * MIB;
@@ -51,7 +57,6 @@ impl Drop for Permit {
 
 #[derive(Serialize, Deserialize)]
 struct Open {
-    path: PathBuf,
     password: String,
     size: u64,
 }
@@ -100,6 +105,10 @@ pub fn enter_worker() -> bool {
     if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(FLAG)) {
         return false;
     }
+    #[cfg(windows)]
+    if !pdf_windows::sandbox::is_isolated() {
+        return true;
+    }
     // The child's stdout is exclusively the protocol stream. Keep the larger
     // parsing stack on this thread and never initialize eframe or the updater.
     let _ = std::thread::Builder::new()
@@ -121,10 +130,14 @@ fn serve() -> io::Result<()> {
         let limit = open.size + (WORKSPACE + 128 * MIB) as u64;
         rlimit::Resource::AS.set(limit, limit)?;
     }
-    if fs::metadata(&open.path)?.len() != open.size {
-        return Err(invalid());
-    }
-    let doc = match Engine::open(&open.path, &open.password) {
+    // Only the broker opens the source. Never give the parser a file path,
+    // directory handle, or another copy of the document in the viewer.
+    let mut data = Vec::new();
+    data.try_reserve_exact(open.size as usize)
+        .map_err(|_| invalid())?;
+    data.resize(open.size as usize, 0);
+    input.read_exact(&mut data)?;
+    let doc = match Engine::parse(data, &open.password) {
         Ok(doc) => doc,
         Err(OpenError::Locked) => return send(&mut output, &Metadata::Locked, MAX_REPLY),
         Err(OpenError::Failed(reason)) => {
@@ -200,30 +213,29 @@ struct Session {
     input: ChildStdout,
     output: ChildStdin,
     timer: Sender<bool>,
+    watcher: Option<std::thread::JoinHandle<()>>,
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        // Close the timer channel before joining, even during a pending request.
+        // Ensure job and temporary AppContainer profile teardown on normal close.
+        drop(std::mem::replace(&mut self.timer, unbounded().0));
+        if let Some(watcher) = self.watcher.take() {
+            let _ = watcher.join();
+        }
+    }
 }
 impl Session {
     fn launch(exe: &Path, permit: Permit) -> io::Result<Self> {
-        let mut cmd = Command::new(exe);
         #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
-        let mut child = cmd
+        let mut child = pdf_windows::sandbox::spawn(exe, permit.0)?;
+        #[cfg(not(windows))]
+        let mut child = Command::new(exe)
             .arg(FLAG)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        #[cfg(windows)]
-        let job = match pdf_windows::contain_worker(&child, permit.0) {
-            Ok(job) => job,
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(e);
-            }
-        };
         if std::env::args_os()
             .nth(1)
             .is_some_and(|v| v == "--benchmark")
@@ -232,26 +244,47 @@ impl Session {
             println!("worker,{}", child.id());
         }
         let (timer, signals) = unbounded();
-        let session = Self {
+        let mut session = Self {
             input: child.stdout.take().unwrap(),
             output: child.stdin.take().unwrap(),
             timer,
+            watcher: None,
         };
-        std::thread::Builder::new()
-            .name("PDF watchdog".into())
-            .spawn(move || {
-                while let Ok(true) = signals.recv() {
-                    if !matches!(signals.recv_timeout(DEADLINE), Ok(false)) {
-                        break;
+        session.watcher = Some(
+            std::thread::Builder::new()
+                .name("PDF watchdog".into())
+                .spawn(move || {
+                    while let Ok(true) = signals.recv() {
+                        if !matches!(signals.recv_timeout(DEADLINE), Ok(false)) {
+                            break;
+                        }
                     }
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-                #[cfg(windows)]
-                drop(job);
-                drop(permit);
-            })?;
+                    #[cfg(not(windows))]
+                    {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                    drop(child);
+                    drop(permit);
+                })?,
+        );
         Ok(session)
+    }
+    fn open(&mut self, open: &Open, mut file: fs::File) -> io::Result<Metadata> {
+        self.timer.send(true).map_err(|_| invalid())?;
+        send(&mut self.output, open, MAX_REQUEST)?;
+        if io::copy(
+            &mut Read::by_ref(&mut file).take(open.size),
+            &mut self.output,
+        )? != open.size
+            || file.read(&mut [0])? != 0
+        {
+            return Err(invalid());
+        }
+        drop(file);
+        let reply = recv(&mut self.input, MIB)?;
+        self.timer.send(false).map_err(|_| invalid())?;
+        Ok(reply)
     }
     fn call<T>(
         &mut self,
@@ -278,21 +311,26 @@ impl Document {
         Self::open_in(&exe, path, password)
     }
     pub(crate) fn open_in(exe: &Path, path: &Path, password: &str) -> Result<Self, OpenError> {
-        let meta = fs::metadata(path)
+        if fs::metadata(path).is_ok_and(|m| !m.is_file()) {
+            return Err(OpenError::Failed("Choose a PDF file."));
+        }
+        let file = fs::File::open(path)
+            .map_err(|_| OpenError::Failed("Check the file location and access permissions."))?;
+        let meta = file
+            .metadata()
             .map_err(|_| OpenError::Failed("Check the file location and access permissions."))?;
         if !meta.is_file() {
             return Err(OpenError::Failed("Choose a PDF file."));
         }
         let permit = Permit::reserve(meta.len())?;
         let mut session = Session::launch(exe, permit)
-            .map_err(|_| OpenError::Failed("Could not start a memory-limited PDF worker."))?;
+            .map_err(|_| OpenError::Failed("Could not start an isolated PDF worker."))?;
         let open = Open {
-            path: path.to_owned(),
             password: password.to_owned(),
             size: meta.len(),
         };
         match session
-            .call(&open, |r| recv(r, MIB))
+            .open(&open, file)
             .map_err(|_| OpenError::Failed(FAILURE))?
         {
             Metadata::Locked => Err(OpenError::Locked),
