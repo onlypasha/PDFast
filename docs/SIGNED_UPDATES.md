@@ -1,6 +1,6 @@
 # Pembaruan bertanda tangan untuk Windows x64
 
-**Status pengembangan v0.2.4.** Belum ada kunci produksi atau rilis bertanda tangan. Build tanpa kunci tidak menjalankan updater. Pembuatan dan penandatanganan kunci dilakukan terpisah dari CI. Dokumen ini tidak meminta pengguna memperbarui sekarang.
+**Status prarilis v0.3.0.** Belum ada kunci produksi atau rilis bertanda tangan. Build tanpa kunci tidak menjalankan updater. Prarilis ini hanya untuk pengujian dan tidak menyediakan manifest pembaruan. Penggunanya juga perlu mengikuti migrasi manual ketika paket bertanda tangan tersedia. Pembuatan dan penandatanganan kunci dilakukan terpisah dari CI.
 
 ## Migrasi satu kali dari v0.2.2
 

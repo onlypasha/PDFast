@@ -2,7 +2,7 @@
 
 ## Cakupan
 
-PDFast 0.3.0 sedang dikembangkan. Rilis publik terakhir saat dokumen ini ditulis adalah 0.2.2. Perbaikan ditujukan ke versi terbaru. Belum ada jaminan pemeliharaan cabang lama.
+PDFast 0.3.0 adalah prarilis untuk pengujian tanpa tanda tangan Minisign. Rilis stabil terakhir saat dokumen ini ditulis adalah 0.2.2. Perbaikan ditujukan ke versi terbaru. Belum ada jaminan pemeliharaan cabang lama.
 
 ## Batas perlindungan
 

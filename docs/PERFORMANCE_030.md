@@ -4,7 +4,7 @@ Pengukuran lanjutan [CPU, GPU dan presentasi DX12 per frame](DX12_TRACE_030.md) 
 
 16 Desember 2026 · Windows x64 · Intel Iris Xe · DX12 · Remote Display 32 Hz
 
-Executable lokal berukuran 17.557.504 byte. SHA-256 `88af78d13217beb94acba645c93573fbbfade7d960775b779d9e4a44c94164fc`. Build ini belum dipublikasikan dan updater tetap nonaktif tanpa kunci publik produksi.
+Executable prarilis berukuran 17.557.504 byte. SHA-256 `88af78d13217beb94acba645c93573fbbfade7d960775b779d9e4a44c94164fc`. Updater tetap nonaktif tanpa kunci publik produksi.
 
 ## Korpus publik
 
