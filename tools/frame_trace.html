@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>PDFast · DX12 frame timings</title>
+<style>
+body{font:15px/1.5 system-ui;color:#202732;background:#f6f7fa;max-width:1050px;margin:4vh auto;padding:0 4vw}
+h1{font-size:clamp(23px,4vw,34px);letter-spacing:-.04em;margin:.2em 0}
+p,small{color:#526074}select,button{font:inherit;background:white;border:1px solid #bcc5d2;border-radius:8px;padding:6px 10px}
+nav,header{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+article{padding:20px;margin:18px 0;background:white;border:1px solid #dfe4ea;border-radius:14px}
+canvas{display:block;width:100%;height:240px;cursor:crosshair}input{width:100%}
+b,output{font-variant-numeric:tabular-nums}header{justify-content:space-between}
+#keys{display:flex;flex-wrap:wrap;gap:16px;font-weight:600}#bars>div{display:grid;grid-template-columns:minmax(115px,21%) auto 80px;align-items:center;padding:4px 0}
+i{height:10px;border-radius:2px}output{text-align:right}
+</style>
+<small>PDFAST &nbsp; / &nbsp; DX12</small><h1>Frame timings</h1>
+<nav><label>Document <select id="doc"></select></label><label>Phase <select id="phase"></select></label>
+<button id="peak">Slowest frame</button></nav>
+<article><header><b id="summary"></b><small id="scale"></small></header>
+<canvas id="plot"></canvas><input type="range" id="cursor" min="0" aria-label="Frame"><div id="keys"></div></article>
+<article><header><b id="frame"></b><small>Elapsed time · ms</small></header><div id="bars"></div>
+<p id="note"></p><small>GPU pass overlaps CPU work. Present measures the API call. Monitor scanout is outside this trace.</small></article>
+<script>
+const data=__DATA__, $=id=>document.getElementById(id), chart=$('plot'), slider=$('cursor');
+const stages={ui:'UI',upload:'Upload',acquire:'Acquire',encode:'Encode',submit:'Submit',cleanup:'Cleanup',present:'Present',event_gap:'Event gap',pacing:'Pacing'};
+const colors={interval:'#253145',acquire:'#1965d5',upload:'#b34d0c',gpu:'#047763'};
+let rows=[];
+function draw(){
+ const w=chart.clientWidth,h=chart.clientHeight,d=devicePixelRatio;
+ chart.width=w*d;chart.height=h*d;
+ const ctx=chart.getContext('2d');ctx.scale(d,d);
+ const max=Math.max(20,...rows.map(r=>r.interval))*1.04;
+ const x=i=>i*w/(rows.length-1),y=v=>h-v*h/max;
+ const index=Number(slider.value),r=rows[index];
+ $('scale').textContent='0 – '+max.toFixed(0)+' ms · dashed line at 16.67 ms';
+ ctx.strokeStyle='#bcc5d2';ctx.setLineDash([4,3]);ctx.beginPath();ctx.moveTo(0,y(1000/60));ctx.lineTo(w,y(1000/60));ctx.stroke();ctx.setLineDash([]);
+ for(const [key,color] of Object.entries(colors)){
+   ctx.strokeStyle=color;ctx.beginPath();rows.forEach((a,i)=>ctx.lineTo(x(i),y(a[key])));ctx.stroke()
+ }
+ ctx.fillStyle='#777';ctx.fillRect(x(index)-1,0,2,h);
+ $('keys').innerHTML=Object.entries(colors).map(([k,c])=>'<span style="color:'+c+'">'+k+' '+r[k].toFixed(2)+'</span>').join('');
+ $('frame').textContent='Frame '+r.frame+' · '+r.interval.toFixed(2)+' ms';
+ $('bars').innerHTML=Object.entries(stages).map(([k,label])=>'<div>'+label+'<i style="background:'+(colors[k]||'#77859b')+';width:'+100*r[k]/r.total+'%"></i><output>'+r[k].toFixed(3)+'</output></div>').join('');
+ $('note').textContent='Index staging '+r.index_stage.toFixed(3)+' ms · Vertex staging '+r.vertex_stage.toFixed(3)+' ms · Textures '+r.textures.toFixed(3)+' ms';
+}
+function peak(){slider.value=rows.findIndex(a=>a.interval===Math.max(...rows.map(b=>b.interval)));draw()}
+function phase(){
+ rows=data[$('doc').value].filter(r=>r.phase===$('phase').value);
+ slider.max=rows.length-1;
+ $('summary').textContent=rows.length+' frames · '+(1000*rows.length/rows.reduce((a,r)=>a+r.interval,0)).toFixed(2)+' FPS';
+ peak()
+}
+function doc(){
+ $('phase').replaceChildren(...Array.from(new Set(data[$('doc').value].map(r=>r.phase)),k=>new Option(k,k)));
+ $('phase').value=$('doc').value==='empty'?'idle':'zoom';phase()
+}
+for(const key of Object.keys(data)) $('doc').add(new Option(key,key));
+if(data.text)$('doc').value='text';
+$('doc').onchange=doc;$('phase').onchange=phase;$('peak').onclick=peak;
+slider.oninput=draw;window.onresize=draw;
+chart.onpointermove=e=>{slider.value=Math.round(e.offsetX/chart.clientWidth*(rows.length-1));draw()};doc()
+</script></html>
