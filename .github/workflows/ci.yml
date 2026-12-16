@@ -35,6 +35,18 @@ jobs:
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo +stable test --workspace --locked
+      - name: Check migration verifier against the Rust test signature
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'minisign.zip'
+          $dest = Join-Path $env:RUNNER_TEMP 'minisign'
+          Invoke-WebRequest 'https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-win64.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne 'c96dba875b7b8ad9c0e5f1341182ee1854f03f8b0315dfd7faa39a9770297bf9') {
+            throw 'Minisign checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $dest
+          ./tools/release/Test-PdfastVerification.ps1 -Minisign "$dest/minisign-win64/x86_64/minisign.exe"
       - run: cargo +stable build --release --locked --bin pdfast
 
   audit:
