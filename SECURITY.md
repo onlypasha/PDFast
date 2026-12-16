@@ -8,7 +8,13 @@ PDFast 0.3.0 sedang dikembangkan. Rilis publik terakhir saat dokumen ini ditulis
 
 Worker memisahkan parsing, ekstraksi teks dan rasterisasi PDF dari jendela. Windows Job Object mengendalikan penggunaan sumber daya dan jumlah proses. Build desktop Windows v0.3.0 mewajibkan [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) tanpa kapabilitas tambahan untuk setiap worker. Kegagalan membuat profil, memverifikasi token atau memasang Job Object membatalkan peluncuran. Versi publik v0.2.2 dan worker Unix belum memiliki batas akses OS ini.
 
-Akses tetap bergantung pada kebijakan Windows, termasuk ACL untuk semua paket aplikasi, direktori profil sementara dan pengecualian jaringan lokal. Proses utama masih memiliki izin pengguna, membuka berkas, menangani balasan IPC, dan menjalankan fitur cetak serta pembaruan. Pengujian mencakup penolakan baca satu file privat. Belum ada uji jaringan langsung atau audit independen. Hindari membuka lampiran yang mencurigakan dalam sesi yang memiliki akses ke data sensitif.
+Akses tetap bergantung pada kebijakan Windows, termasuk ACL untuk semua paket aplikasi, direktori profil sementara dan pengecualian jaringan lokal. Proses utama masih memiliki izin pengguna, membuka berkas, menangani balasan IPC, dan menjalankan fitur cetak serta pembaruan. Hindari membuka lampiran yang mencurigakan dalam sesi yang memiliki akses ke data sensitif.
+
+### Cakupan uji AppContainer
+
+[Tes Windows](crates/pdf-windows/src/sandbox.rs) menjalankan proses uji melalui launcher worker dan memeriksa bahwa pembacaan satu berkas privat ditolak. Tes membuka penerima TCP dan UDP pada port sementara IPv4 127.0.0.1. Proses induk harus berhasil menjangkau keduanya sebelum dan sesudah percobaan anak. Tes gagal jika koneksi TCP anak berhasil atau penerima mendapat datagram anak.
+
+Pada pengujian lokal, koneksi TCP anak melewati batas dua detik dan penerima tidak menerima koneksi. API UDP anak melaporkan enam byte terkirim, tetapi penerima hanya mendapat datagram kontrol. Hasil ini terbatas pada loopback IPv4 di mesin penguji. Akses LAN, internet dan IPv6 belum diuji. Belum ada audit independen. Jalankan `cargo test -p pdf-windows --locked sandbox -- --nocapture` pada Windows untuk mengulang tes.
 
 Batas waktu dan memori dapat menghentikan dokumen yang sah. Batas tersebut tidak mencakup seluruh jendela, GPU, driver dan spooler cetak. Lihat [arsitektur](docs/ARCHITECTURE.md).
 

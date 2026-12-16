@@ -284,23 +284,66 @@ fn launch(exe: &Path, budget: usize, args: &str) -> io::Result<Worker> {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket};
+    use std::time::Duration;
 
     #[test]
     #[ignore = "executed only as a child of the AppContainer test"]
     fn child_probe() {
         assert!(is_isolated());
         assert!(std::env::var_os("PATH").is_none());
+        let mut input = std::io::stdin().lock();
+        let mut port = [0; 2];
+        input.read_exact(&mut port).unwrap();
+        let mut udp_port = [0; 2];
+        input.read_exact(&mut udp_port).unwrap();
         let mut path = String::new();
-        std::io::stdin().read_to_string(&mut path).unwrap();
+        input.read_to_string(&mut path).unwrap();
         assert_eq!(
             File::open(path).unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
+        // Only contact the test listener on this host. A timeout alone
+        // provides no evidence that Windows denied access.
+        let addr = (Ipv4Addr::LOCALHOST, u16::from_le_bytes(port)).into();
+        let udp_addr = (Ipv4Addr::LOCALHOST, u16::from_le_bytes(udp_port));
+        let sent = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .and_then(|socket| socket.send_to(b"worker", udp_addr));
+        // A successful send may still be filtered before delivery.
+        println!("UDP send: {sent:?}");
+        if let Err(e) = sent {
+            assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        }
+        let denied = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).unwrap_err();
+        println!("loopback result: {denied:?}");
+        assert!(matches!(
+            denied.kind(),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::TimedOut
+        ));
         println!("probe passed");
     }
 
     #[test]
-    fn private_file_is_denied() {
+    fn private_file_and_loopback_are_denied() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let udp_addr = receiver.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let check_listener = || {
+            let control = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).unwrap();
+            assert_eq!(listener.accept().unwrap().1, control.local_addr().unwrap());
+            sender.send_to(b"control", udp_addr).unwrap();
+            let mut buf = [0; 16];
+            let (n, source) = receiver.recv_from(&mut buf).unwrap();
+            assert_eq!(source, sender.local_addr().unwrap());
+            assert_eq!(&buf[..n], b"control");
+        };
+        check_listener();
         let path = std::env::temp_dir().join(format!(
             "pdfast-{:016x}.tmp",
             RandomState::new().hash_one(())
@@ -313,12 +356,11 @@ mod tests {
             "--exact sandbox::tests::child_probe --ignored --nocapture",
         )
         .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(path.to_str().unwrap().as_bytes())
-            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(&addr.port().to_le_bytes()).unwrap();
+        input.write_all(&udp_addr.port().to_le_bytes()).unwrap();
+        input.write_all(path.to_str().unwrap().as_bytes()).unwrap();
+        drop(input);
         // SAFETY: owned process handle lives until the worker is dropped.
         let finished = unsafe { WaitForSingleObject(child.process.as_raw_handle(), 10000) };
         drop(file);
@@ -331,6 +373,17 @@ mod tests {
             .unwrap()
             .read_to_string(&mut output)
             .unwrap();
-        assert!(output.contains("probe passed"), "{output}");
+        println!("{output}");
+        assert!(output.contains("probe passed"));
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        check_listener();
+        let err = receiver.recv_from(&mut [0; 16]).unwrap_err();
+        assert!(matches!(
+            err.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        ));
     }
 }
