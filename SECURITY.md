@@ -2,7 +2,7 @@
 
 ## Cakupan
 
-PDFast 0.2.3 sedang dikembangkan. Rilis publik terakhir saat dokumen ini ditulis adalah 0.2.2. Perbaikan ditujukan ke versi terbaru. Belum ada jaminan pemeliharaan cabang lama.
+PDFast 0.2.4 sedang dikembangkan. Rilis publik terakhir saat dokumen ini ditulis adalah 0.2.2. Perbaikan ditujukan ke versi terbaru. Belum ada jaminan pemeliharaan cabang lama.
 
 ## Batas perlindungan
 
@@ -10,7 +10,9 @@ Worker memisahkan parsing, ekstraksi teks dan rasterisasi PDF dari jendela. Wind
 
 Batas waktu dan memori dapat menghentikan dokumen yang sah. Batas tersebut tidak mencakup seluruh jendela, GPU, driver dan spooler cetak. Lihat [arsitektur](docs/ARCHITECTURE.md).
 
-Updater Windows x64 meminta persetujuan sebelum mengunduh. SHA-256 berasal dari GitHub yang juga menyimpan executable. Pemeriksaan ini belum mengautentikasi penerbit secara independen. Jika meragukan sumber rilis, tolak pembaruan. Untuk menonaktifkan pemeriksaan otomatis, tetapkan `PDFAST_NO_UPDATE_CHECK=1` sebelum menjalankan aplikasi.
+Updater v0.2.2 memercayai metadata GitHub. Untuk [migrasi manual](docs/SIGNED_UPDATES.md), konfirmasikan kunci publik lengkap melalui saluran independen. Build v0.2.4 tanpa kunci publik menonaktifkan updater. Build dengan kunci memeriksa tanda tangan Minisign atas manifest sebelum meminta persetujuan unduhan. SHA-256 dan panjang file harus cocok dengan manifest tersebut.
+
+Jika kunci atau rilis diragukan, tolak pembaruan dan tetapkan `PDFAST_NO_UPDATE_CHECK=1` sebelum menjalankan aplikasi. Jangan mengirim kunci privat atau frasa sandi. Tidak ada pencabutan kunci otomatis. Prosedur rotasi dan pemulihan tersedia dalam [panduan penerbit](docs/SIGNED_UPDATES.md).
 
 ## Melaporkan masalah
 

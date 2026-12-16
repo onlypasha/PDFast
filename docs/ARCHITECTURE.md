@@ -1,4 +1,4 @@
-# Arsitektur PDFast v0.2.3
+# Arsitektur PDFast v0.2.4
 
 Dokumen ini menjelaskan kode desktop. [PRD](PRD.md) mencatat sasaran produk. Pengukuran kinerja terakhir untuk v0.2.2 tersedia di [laporan benchmark](PERFORMANCE_022.md).
 
@@ -10,7 +10,7 @@ pdfast  (satu jendela per profil)
   ├─ instance dan profil      penerusan path, riwayat dan posisi baca
   ├─ Rayon                    dua thread untuk tugas latar, IPC dan indeks R-tree
   ├─ cetak Windows            thread terpisah, berbagi proses dokumen
-  └─ updater Windows x64      pemeriksaan otomatis, unduhan atas persetujuan
+  └─ updater Windows x64      opsional, hanya jika ada kunci publik
           │
   pipe per dokumen melalui worker.rs dan worker/isolated.rs
           │
@@ -51,7 +51,9 @@ pdfast --pdfast-worker  (satu proses per dokumen yang dimuat)
 
 Job Object juga membatasi jumlah proses dalam job dan menghentikannya ketika handle terakhir ditutup. Worker tetap memiliki izin pengguna. Akses file dan jaringan belum diisolasi oleh sandbox OS. Pemanggil langsung pustaka pdf-core tidak otomatis mendapatkan perlindungan proses desktop. Lihat [batas keamanan](../SECURITY.md) dan [Fase 3](PHASE3.md).
 
-[Updater](../crates/pdf-app/src/app/update.rs) memeriksa GitHub Releases di Windows x64. Instalasi memerlukan persetujuan. Sebelum mengganti file, updater memeriksa versi, URL, ukuran hingga 64 MiB, SHA-256 dan format PE x64. GitHub menyediakan metadata dan binary. Verifikasi tanda tangan independen belum tersedia.
+[Updater](../crates/pdf-app/src/app/update.rs) berjalan pada Windows x64 jika build memuat kunci publik Minisign Ed25519. GitHub menyediakan metadata dan file. Aplikasi memilih versi stabil lebih baru, membatasi URL dan ukuran, lalu membandingkan manifest dengan representasi kanonis metadata. Verifikasi tanda tangan menghasilkan kandidat terverifikasi yang diperlukan untuk menawarkan dan mengunduh pembaruan.
+
+Setelah persetujuan, updater mengalirkan executable hingga 64 MiB ke file sementara dan memeriksa panjang serta SHA-256 yang disahkan manifest. Updater memeriksa ulang file dan format PE x64 sebelum menutup jendela dan sebelum pemasangan. Setelah penggantian, file tujuan diperiksa sambil menahan handle baca yang mencegah penulisan dan penggantian hingga peluncuran. Jika verifikasi akhir atau peluncuran gagal, aplikasi mencoba memulihkan cadangan. Lihat [format dan migrasi](SIGNED_UPDATES.md).
 
 ## Pengujian
 

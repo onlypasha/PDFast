@@ -2,21 +2,19 @@
 
 Pembaca PDF desktop dengan antarmuka berbahasa Inggris. Dokumen dibaca secara lokal dan tetap dapat dibuka tanpa koneksi internet. PDFast menggunakan Rust, egui, eframe, wgpu, Hayro, dan rstar. Tidak ada WebView, mesin JavaScript, akun, atau telemetri aplikasi.
 
-**Status v0.2.3 · Dalam pengembangan.** Tautan unduhan mengarah ke rilis stabil publik. Windows x64 adalah platform yang sudah diuji dengan jendela aplikasi. Linux dan macOS masih eksperimental. Pengujian otomatis pada Ubuntu tidak membuktikan bahwa interaksi desktop berjalan dengan baik.
+**Status v0.2.4 · Dalam pengembangan.** Tautan unduhan mengarah ke rilis stabil publik. Windows x64 adalah platform yang sudah diuji dengan jendela aplikasi. Linux dan macOS masih eksperimental. Pengujian otomatis pada Ubuntu tidak membuktikan bahwa interaksi desktop berjalan dengan baik.
 
-**Keamanan dokumen.** Proses PDF terpisah memiliki batas sumber daya. Worker masih berjalan dengan izin pengguna dan belum memiliki sandbox untuk akses file atau jaringan. Updater masih memercayai metadata GitHub. Baca [batas perlindungan dan cara melapor](SECURITY.md).
+**Keamanan dokumen.** Proses PDF terpisah memiliki batas sumber daya. Worker masih berjalan dengan izin pengguna dan belum memiliki sandbox untuk akses file atau jaringan. Build pengembangan ini belum memiliki kunci publik produksi sehingga updater dinonaktifkan. Baca [batas perlindungan dan cara melapor](SECURITY.md).
 
-**Bukti performa.** Pada [uji v0.2.2](docs/PERFORMANCE_022.md) dengan delapan tab PDF sintetis di satu mesin Windows, puncak RAM privat mencapai 40,57 MB untuk teks dan 60,65 MB untuk scan. Angka ini belum diukur ulang untuk v0.2.3. Sekitar 60 iterasi/detik dicapai tanpa presentasi layar. Jendela aktual berjalan sekitar 32 FPS pada sesi tersebut. Uji cetak mencakup rasterisasi tanpa printer fisik.
+**Bukti performa.** Pada [uji v0.2.2](docs/PERFORMANCE_022.md) dengan delapan tab PDF sintetis di satu mesin Windows, puncak RAM privat mencapai 40,57 MB untuk teks dan 60,65 MB untuk scan. Angka ini belum diukur ulang untuk v0.2.4. Sekitar 60 iterasi/detik dicapai tanpa presentasi layar. Jendela aktual berjalan sekitar 32 FPS pada sesi tersebut. Uji cetak mencakup rasterisasi tanpa printer fisik.
 
 ## Unduh dan perbarui di Windows x64
 
-Unduh [pdfast.exe](https://github.com/onlypasha/PDFast/releases/latest/download/pdfast.exe) dari [rilis stabil terbaru](https://github.com/onlypasha/PDFast/releases/latest). Simpan di folder yang bisa kamu tulisi dan jalankan langsung. Untuk memeriksa unduhan, cocokkan hasil `Get-FileHash .\pdfast.exe -Algorithm SHA256` dengan `SHA256SUMS.txt` pada rilis yang sama.
+[Rilis publik](https://github.com/onlypasha/PDFast/releases/latest) terakhir saat dokumen ini ditulis adalah v0.2.2. Versi itu belum memverifikasi tanda tangan. **Pengguna v0.2.2 perlu migrasi manual satu kali** setelah rilis bertanda tangan tersedia. Ikuti [panduan verifikasi dan migrasi](docs/SIGNED_UPDATES.md) sebelum menjalankan unduhan. Jangan gunakan tombol update versi lama untuk transisi ini.
 
-PDFast memeriksa versi stabil di GitHub beberapa detik setelah jendela utama dibuka dan setiap 24 jam selama aplikasi berjalan. Pemeriksaan mengirim permintaan HTTPS dengan versi aplikasi tanpa menyertakan path, riwayat, atau isi PDF. Jika offline, pemeriksaan otomatis dilewati tanpa mengganggu pembacaan. Untuk menonaktifkannya, atur `PDFAST_NO_UPDATE_CHECK=1` sebelum menjalankan aplikasi. **File → Check for Updates** tetap tersedia untuk pemeriksaan manual.
+Pada build v0.2.4 yang dikompilasi dengan kunci publik tepercaya, PDFast memeriksa GitHub saat startup dan setiap 24 jam. Permintaan HTTPS tidak menyertakan path, riwayat atau isi PDF. Aplikasi memeriksa manifest dan tanda tangan Minisign sebelum menawarkan versi baru. Pilih **Update & Restart** untuk mengunduh executable atau **Later** untuk menunda. Versi lama dicadangkan di folder `PDFast-backup-v…` sebelum penggantian.
 
-Pilih **Update & Restart** untuk mengunduh pembaruan atau **Later** untuk menunda. Unduhan dapat dibatalkan. Aplikasi memeriksa ukuran, SHA-256 dari metadata GitHub dan format Windows x64 sebelum mengganti executable, lalu membuka kembali dokumen. Kata sandi tetap harus dimasukkan ulang. Versi lama tersimpan dalam folder `PDFast-backup-v…` di samping aplikasi. Jika versi baru gagal membuka jendela, tutup PDFast dan salin cadangan ke lokasi executable semula.
-
-Rilis berikutnya perlu memakai tag stabil `vMAJOR.MINOR.PATCH` yang sama dengan versi Cargo, menyertakan aset Windows x64 bernama `pdfast.exe` dengan digest SHA-256 di GitHub, serta menandainya sebagai rilis terbaru setelah aset siap. Batas executable updater adalah 64 MiB. Verifikasi ini bergantung pada metadata GitHub dan bukan tanda tangan penerbit independen.
+`PDFAST_NO_UPDATE_CHECK=1` menonaktifkan pemeriksaan otomatis. **File → Check for Updates** tersedia hanya pada build yang memiliki kunci tepercaya. Kunci publik ditanam saat kompilasi. Salinan file kunci di samping aplikasi tidak mengaktifkan updater.
 
 ## Menjalankan
 

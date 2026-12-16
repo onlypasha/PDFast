@@ -25,10 +25,10 @@ $env:PDFAST_CASES='4096'
 cargo test --locked -p pdf-core --test render generated_page_crops -- --exact
 ```
 
-Jangan commit PDF pribadi. Tes GPU dan JPEG tambahan memerlukan adapter dan fixture lokal. Lihat [prosedur](docs/PERFORMANCE_022.md). Tes updater publik hanya berlaku saat versi Cargo sama dengan rilis terbaru.
+Jangan commit PDF pribadi. Tes GPU dan JPEG tambahan memerlukan adapter dan fixture lokal. Lihat [prosedur](docs/PERFORMANCE_022.md). Tes updater publik hanya berlaku saat versi Cargo sama dengan rilis terbaru yang ditandatangani oleh kunci yang tertanam.
 
 ## Sebelum penerbitan
 
 - Periksa hasil CI, lisensi dan pemberitahuan pihak ketiga, termasuk lisensi font bawaan. Pastikan build berasal dari commit yang ditinjau.
 - Verifikasi perilaku jendela, cetak, dan updater secara terpisah. Nyatakan batas hasil pengukuran.
-- Tinjau pengamanan akun, jalur penandatanganan dan penguncian aset sebelum distribusi. Workflow CI tidak memiliki langkah penerbitan.
+- Ikuti [prosedur kunci dan penandatanganan offline](docs/SIGNED_UPDATES.md). Tinjau pengamanan akun dan penguncian aset sebelum distribusi. Workflow CI tidak memiliki langkah penerbitan.
