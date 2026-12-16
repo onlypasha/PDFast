@@ -19,7 +19,10 @@ fn opens_password_protected_documents() {
 }
 
 fn sample() -> Document {
-    let stream = "1 0 0 rg 0 40 30 20 re f";
+    page_with("1 0 0 rg 0 40 30 20 re f")
+}
+
+fn page_with(stream: &str) -> Document {
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
@@ -50,6 +53,75 @@ fn tile() -> Tile {
         full: [100, 60],
         origin: [0, 0],
         size: [100, 60],
+    }
+}
+
+// Structured rendering fuzz test. Generate valid pages with integer geometry
+// and compare each random crop against both the whole page and a known pixel.
+#[test]
+fn generated_page_crops() {
+    fn number(key: &str, fallback: u64) -> u64 {
+        std::env::var(key).map_or(fallback, |v| v.parse().expect("expected decimal integer"))
+    }
+    let seed = number("PDFAST_SEED", 20261216);
+    let cases = number("PDFAST_CASES", 32);
+    assert!((1..=10000).contains(&cases));
+    let mut state = seed;
+    let mut next = |limit: u32| {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (state >> 32) as u32 % limit
+    };
+    for case in 0..cases {
+        let x = next(100);
+        let y = next(60);
+        let w = 1 + next(100 - x);
+        let h = 1 + next(60 - y);
+        let rgb = [next(2), next(2), next(2)];
+        let [r, g, b] = rgb;
+        let doc = page_with(&format!("{r} {g} {b} rg {x} {y} {w} {h} re f"));
+        let turns = next(4) as u8;
+        let full = if turns.is_multiple_of(2) {
+            [100, 60]
+        } else {
+            [60, 100]
+        };
+        let page = Tile {
+            turns,
+            full,
+            size: full,
+            ..tile()
+        };
+        let image = doc.render(page).unwrap();
+        let (px, py) = match turns {
+            0 => (x, 59 - y),
+            1 => (y, x),
+            2 => (99 - x, y),
+            _ => (59 - y, 99 - x),
+        };
+        let i = ((py * full[0] + px) * 4) as usize;
+        assert_eq!(
+            &image[i..i + 4],
+            &[r as u8 * 255, g as u8 * 255, b as u8 * 255, 255],
+            "seed={seed} case={case}"
+        );
+        let origin = [next(full[0]), next(full[1])];
+        let size = [1 + next(full[0] - origin[0]), 1 + next(full[1] - origin[1])];
+        let crop = doc
+            .render(Tile {
+                origin,
+                size,
+                ..page
+            })
+            .unwrap();
+        let stride = size[0] as usize * 4;
+        for (j, row) in crop.chunks_exact(stride).enumerate() {
+            let at = ((origin[1] as usize + j) * full[0] as usize + origin[0] as usize) * 4;
+            assert_eq!(
+                row,
+                &image[at..at + stride],
+                "seed={seed} case={case} row={j}"
+            );
+        }
     }
 }
 #[test]
