@@ -1,2 +1,8 @@
 /target/
 *.pdb
+*.key
+*.key.*
+*.sec
+*.pfx
+*.p12
+*.pem

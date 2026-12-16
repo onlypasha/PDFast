@@ -76,7 +76,7 @@ fn main() -> eframe::Result {
             } else {
                 #[cfg(all(windows, target_arch = "x86_64"))]
                 {
-                    app.updater = Some(app::update::Updater::new(restart));
+                    app.updater = app::update::Updater::new(restart);
                 }
                 Ok(Box::new(app))
             }

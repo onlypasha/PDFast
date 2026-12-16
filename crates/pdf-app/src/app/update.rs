@@ -4,6 +4,7 @@ mod tests;
 use super::{State, Tab};
 use crossbeam_channel::Sender;
 use eframe::egui::{self, Context, ViewportCommand};
+use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -25,6 +26,22 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LATEST: &str = "https://api.github.com/repos/onlypasha/PDFast/releases/latest";
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
+const BINARY: &str = "pdfast-windows-x86_64.exe";
+const MANIFEST: &str = "pdfast-update.txt";
+const SIGNATURE: &str = "pdfast-update.txt.minisig";
+const PIN: &str = include_str!("update/release.pub");
+const UNTRUSTED: &str = "The update signature could not be verified. Your version was kept.";
+const DISABLED: &str = "This build has no trusted update key.";
+
+// Only the public Ed25519 key is compiled in. No runtime configuration,
+// network response or adjacent file can replace it.
+fn public_key(pin: &str) -> Result<PublicKey> {
+    let pin = pin.trim();
+    if pin.len() != 56 || !pin.starts_with("RW") {
+        return Err(DISABLED);
+    }
+    PublicKey::from_base64(pin).map_err(|_| DISABLED)
+}
 const INVALID: &str = "The release is missing a valid Windows update.";
 const OFFLINE: &str = "Could not reach GitHub. Try again later.";
 const DISK: &str = "Cannot save the update. Check free space and folder permissions.";
@@ -53,12 +70,40 @@ struct Candidate {
     hash: String,
 }
 impl Candidate {
-    fn url(&self) -> String {
+    fn url(&self, name: &str) -> String {
         format!(
-            "https://github.com/onlypasha/PDFast/releases/download/v{}/pdfast.exe",
+            "https://github.com/onlypasha/PDFast/releases/download/v{}/{name}",
             self.version
         )
     }
+    fn manifest(&self) -> String {
+        format!(
+            "PDFast v{}\nwindows-x86_64\n{BINARY}\n{}\n{}\n",
+            self.version, self.size, self.hash
+        )
+    }
+}
+
+// Only a signed candidate can reach the offer or download states.
+#[derive(Clone)]
+struct Verified(Candidate);
+
+fn authenticate(
+    candidate: Candidate,
+    manifest: &[u8],
+    signature: &[u8],
+    key: &PublicKey,
+) -> Result<Verified> {
+    if manifest != candidate.manifest().as_bytes() || signature.len() > 1024 {
+        return Err(UNTRUSTED);
+    }
+    let text = std::str::from_utf8(signature).map_err(|_| UNTRUSTED)?;
+    if text.lines().count() != 4 || !text.starts_with("untrusted comment: ") {
+        return Err(UNTRUSTED);
+    }
+    let sig = Signature::decode(text).map_err(|_| UNTRUSTED)?;
+    key.verify(manifest, &sig, false).map_err(|_| UNTRUSTED)?;
+    Ok(Verified(candidate))
 }
 
 fn select(data: &[u8], current: &str) -> Result<Option<Candidate>> {
@@ -74,17 +119,22 @@ fn select(data: &[u8], current: &str) -> Result<Option<Candidate>> {
     {
         return Ok(None);
     }
-    let mut assets = release
-        .assets
-        .into_iter()
-        .filter(|a| a.name == "pdfast.exe");
-    let asset = assets.next().ok_or(INVALID)?;
-    if assets.next().is_some()
-        || asset.state != "uploaded"
-        || !(1..=MAX_BYTES).contains(&asset.size)
-    {
+    // The old v0.2.2 updater must never see a compatible unsigned asset.
+    if release.assets.iter().any(|a| a.name == "pdfast.exe") {
         return Err(INVALID);
     }
+    let unique = |name: &str, limit: u64| {
+        let mut assets = release.assets.iter().filter(|a| a.name == name);
+        let asset = assets.next().ok_or(INVALID)?;
+        if assets.next().is_some()
+            || asset.state != "uploaded"
+            || !(1..=limit).contains(&asset.size)
+        {
+            return Err(INVALID);
+        }
+        Ok(asset)
+    };
+    let asset = unique(BINARY, MAX_BYTES)?;
     let digest = asset
         .digest
         .as_deref()
@@ -98,7 +148,10 @@ fn select(data: &[u8], current: &str) -> Result<Option<Candidate>> {
         size: asset.size,
         hash: digest.to_ascii_lowercase(),
     };
-    if candidate.url() != asset.browser_download_url {
+    if candidate.url(BINARY) != asset.browser_download_url
+        || candidate.url(MANIFEST) != unique(MANIFEST, 512)?.browser_download_url
+        || candidate.url(SIGNATURE) != unique(SIGNATURE, 1024)?.browser_download_url
+    {
         return Err(INVALID);
     }
     Ok(Some(candidate))
@@ -121,7 +174,8 @@ fn client(seconds: u64) -> ureq::Agent {
         .build()
         .new_agent()
 }
-fn check(current: &str) -> Result<Option<Candidate>> {
+fn check(current: &str) -> Result<Option<Verified>> {
+    let key = public_key(PIN)?;
     let mut response = match client(15)
         .get(LATEST)
         .header("Accept", "application/vnd.github+json")
@@ -140,7 +194,23 @@ fn check(current: &str) -> Result<Option<Candidate>> {
         .limit(512 * 1024)
         .read_to_vec()
         .map_err(|_| INVALID)?;
-    select(&bytes, current)
+    let Some(candidate) = select(&bytes, current)? else {
+        return Ok(None);
+    };
+    let agent = client(15);
+    let manifest = asset_response(&agent, candidate.url(MANIFEST))?
+        .body_mut()
+        .with_config()
+        .limit(512)
+        .read_to_vec()
+        .map_err(|_| INVALID)?;
+    let signature = asset_response(&agent, candidate.url(SIGNATURE))?
+        .body_mut()
+        .with_config()
+        .limit(1024)
+        .read_to_vec()
+        .map_err(|_| INVALID)?;
+    authenticate(candidate, &manifest, &signature, &key).map(Some)
 }
 
 #[derive(Default)]
@@ -150,15 +220,11 @@ struct Progress {
 }
 struct Package {
     path: TempPath,
-    candidate: Candidate,
+    candidate: Verified,
 }
 
-fn download(candidate: Candidate, progress: &Progress) -> Result<Package> {
-    let executable = std::env::current_exe().map_err(|_| DISK)?;
-    let folder = executable.parent().ok_or(DISK)?;
-    let mut file = NamedTempFile::new_in(folder).map_err(|_| DISK)?;
-    let agent = client(150);
-    let mut response = agent.get(candidate.url()).call().map_err(|_| OFFLINE)?;
+fn asset_response(agent: &ureq::Agent, url: String) -> Result<ureq::http::Response<ureq::Body>> {
+    let mut response = agent.get(url).call().map_err(|_| OFFLINE)?;
     if response.status().is_redirection() {
         let url = response
             .headers()
@@ -175,17 +241,28 @@ fn download(candidate: Candidate, progress: &Progress) -> Result<Package> {
     if response.status() != 200 {
         return Err(OFFLINE);
     }
+    Ok(response)
+}
+
+fn download(verified: Verified, progress: &Progress) -> Result<Package> {
+    let candidate = &verified.0;
+    let executable = std::env::current_exe().map_err(|_| DISK)?;
+    let folder = executable.parent().ok_or(DISK)?;
+    let mut file = NamedTempFile::new_in(folder).map_err(|_| DISK)?;
+    let mut response = asset_response(&client(150), candidate.url(BINARY))?;
     receive(
         response.body_mut().as_reader(),
         file.as_file_mut(),
-        &candidate,
+        candidate,
         progress,
     )?;
     file.as_file().sync_all().map_err(|_| DISK)?;
-    Ok(Package {
+    let package = Package {
         path: file.into_temp_path(),
-        candidate,
-    })
+        candidate: verified,
+    };
+    verify(&package)?;
+    Ok(package)
 }
 
 fn receive(
@@ -221,13 +298,18 @@ fn receive(
 
 // Recheck the bytes on disk before moving anything. Only accept Windows x64 PE.
 fn verify(package: &Package) -> Result<()> {
-    let mut source = File::open(&package.path).map_err(|_| DISK)?;
-    receive(
-        &mut source,
-        io::sink(),
-        &package.candidate,
-        &Progress::default(),
-    )?;
+    verified_file(&package.path, &package.candidate).map(drop)
+}
+
+fn verified_file(path: &Path, verified: &Verified) -> Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_SHARE_READ only. Prevent replacement or writes through launch.
+    let mut source = File::options()
+        .read(true)
+        .share_mode(1)
+        .open(path)
+        .map_err(|_| DISK)?;
+    receive(&mut source, io::sink(), &verified.0, &Progress::default())?;
     source.rewind().map_err(|_| DISK)?;
     let mut head = [0; 64];
     source.read_exact(&mut head).map_err(|_| CORRUPT)?;
@@ -242,7 +324,7 @@ fn verify(package: &Package) -> Result<()> {
     if &head[..6] != b"PE\0\0\x64\x86" {
         return Err(CORRUPT);
     }
-    Ok(())
+    Ok(source)
 }
 
 pub struct Restart {
@@ -276,9 +358,12 @@ fn install(
         rollback()?;
         return Err(DISK);
     }
-    if launch(exe).is_err() {
+    let result = verified_file(exe, &package.candidate).and_then(|_guard| {
+        launch(exe).map_err(|_| "Could not start the new version. Your version was restored.")
+    });
+    if let Err(error) = result {
         rollback()?;
-        return Err("Could not start the new version. Your version was restored.");
+        return Err(error);
     }
     Ok(())
 }
@@ -304,8 +389,8 @@ impl Restart {
 enum Phase {
     #[default]
     Idle,
-    Checking(JoinHandle<Result<Option<Candidate>>>, bool),
-    Offer(Candidate),
+    Checking(JoinHandle<Result<Option<Verified>>>, bool),
+    Offer(Verified),
     Downloading(JoinHandle<Result<Package>>, Arc<Progress>, u64),
     Message(&'static str),
     Restarting,
@@ -316,15 +401,16 @@ pub struct Updater {
     restart: Sender<Restart>,
 }
 impl Updater {
-    pub fn new(restart: Sender<Restart>) -> Self {
+    pub fn new(restart: Sender<Restart>) -> Option<Self> {
+        public_key(PIN).ok()?;
         let next = std::env::var_os("PDFAST_NO_UPDATE_CHECK")
             .is_none()
             .then(|| Instant::now() + Duration::from_secs(3));
-        Self {
+        Some(Self {
             phase: Phase::Idle,
             next,
             restart,
-        }
+        })
     }
     pub fn busy(&self) -> bool {
         matches!(
@@ -347,10 +433,10 @@ impl Updater {
             Err(_) => Phase::Message("Could not start update check."),
         };
     }
-    fn fetch(&mut self, candidate: Candidate) {
+    fn fetch(&mut self, candidate: Verified) {
         let progress = Arc::<Progress>::default();
         let worker = progress.clone();
-        let size = candidate.size;
+        let size = candidate.0.size;
         self.phase = match std::thread::Builder::new()
             .name("release-download".into())
             .spawn(move || download(candidate, &worker))
@@ -430,8 +516,8 @@ impl Updater {
                 ui.horizontal_wrapped(|ui|match &self.phase {
                     Phase::Checking(..)=>{ui.spinner();ui.label("Checking for updates…");}
                     Phase::Offer(c)=>{
-                        ui.strong(format!("PDFast {} is available",c.version));
-                        ui.label(format!("{:.1} MB",c.size as f64/1e6));
+                        ui.strong(format!("PDFast {} is available",c.0.version));
+                        ui.label(format!("{:.1} MB",c.0.size as f64/1e6));
                         if ui.button("Update & Restart").on_hover_text("Download from GitHub and reopen your documents. Locked files will need their passwords.").clicked(){
                             fetch=Some(c.clone());
                         }

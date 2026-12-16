@@ -1,12 +1,18 @@
 use super::*;
 use serde_json::json;
 
+// Signed with the official Minisign CLI using a disposable Ed25519 key.
+const TEST_KEY: &str = include_str!("../../../../../tools/release/test-data/test.pub");
+const SIG: &[u8] = include_bytes!("../../../../../tools/release/test-data/manifest.minisig");
+const HASH: &str = "89a25234b2cb091c658a241c6b65be5cc76d01c6840bfa126f2dbfc97ee71e83";
+
 fn release(tag: &str) -> serde_json::Value {
-    json!({"draft":false,"prerelease":false,"tag_name":tag,"assets":[{
-        "name":"pdfast.exe","state":"uploaded","size":1024,
-        "digest":format!("sha256:{}","a".repeat(64)),
-        "browser_download_url":format!("https://github.com/onlypasha/PDFast/releases/download/{tag}/pdfast.exe")
-    }]})
+    let assets=[BINARY,MANIFEST,SIGNATURE].map(|name| json!({
+        "name":name,"state":"uploaded","size": if name==BINARY {1024} else {130},
+        "digest":format!("sha256:{HASH}"),
+        "browser_download_url":format!("https://github.com/onlypasha/PDFast/releases/download/{tag}/{name}")
+    }));
+    json!({"draft":false,"prerelease":false,"tag_name":tag,"assets":assets})
 }
 fn parse(value: &serde_json::Value) -> Result<Option<Candidate>> {
     select(value.to_string().as_bytes(), "0.9.2")
@@ -79,7 +85,7 @@ fn sample(directory: &Path) -> Package {
     file.write_all(&bytes).unwrap();
     Package {
         path: file.into_temp_path(),
-        candidate: candidate(&bytes),
+        candidate: Verified(candidate(&bytes)),
     }
 }
 
@@ -134,7 +140,7 @@ fn replaces_running_image_in_temporary_folder() {
             hash: format!("{:x}", hash.finalize()),
         };
         let package = Package {
-            candidate,
+            candidate: Verified(candidate),
             path: staged.into_temp_path(),
         };
         install(package, &original, |path| {
@@ -177,12 +183,81 @@ fn replaces_running_image_in_temporary_folder() {
 #[ignore = "Requires a published stable release and network access. Does not install it."]
 fn verify_published_release() {
     let release = check("0.0.0").unwrap().expect("published release");
-    assert_eq!(release.version.to_string(), VERSION);
+    assert_eq!(release.0.version.to_string(), VERSION);
     assert!(check(VERSION).unwrap().is_none());
     let package = download(release, &Progress::default()).unwrap();
     verify(&package).unwrap();
     println!(
         "Downloaded and verified {} bytes, SHA-256 {}",
-        package.candidate.size, package.candidate.hash
+        package.candidate.0.size, package.candidate.0.hash
+    );
+}
+#[test]
+fn signed_release_is_bound_to_metadata_and_disk_bytes() {
+    let candidate = parse(&release("v0.10.0")).unwrap().unwrap();
+    let key = public_key(TEST_KEY).unwrap();
+    let msg = candidate.manifest();
+    let auth = authenticate(candidate.clone(), msg.as_bytes(), SIG, &key).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let mut package = sample(temp.path());
+    let mut bytes = fs::read(&package.path).unwrap();
+    bytes.resize(1024, 0);
+    fs::write(&package.path, &bytes).unwrap();
+    package.candidate = auth;
+    verify(&package).unwrap();
+    bytes[200] = 1;
+    fs::write(&package.path, &bytes).unwrap();
+    assert_eq!(verify(&package), Err(CORRUPT));
+    let other = public_key("RWSWpLGkpPx+gnROSXQErSkdUdiEhcDIwXoikf0ikh1xGeIvu/D9pGQ0").unwrap();
+    assert!(authenticate(candidate.clone(), msg.as_bytes(), SIG, &other).is_err());
+    for pos in [0, 75, SIG.len() - 6] {
+        let mut bad = SIG.to_vec();
+        bad[pos] ^= 1;
+        assert!(authenticate(candidate.clone(), msg.as_bytes(), &bad, &key).is_err());
+    }
+    for bad in [&b""[..], &SIG[..60], &[0; 1025]] {
+        assert!(authenticate(candidate.clone(), msg.as_bytes(), bad, &key).is_err());
+    }
+    for field in 0..3 {
+        let mut modified = candidate.clone();
+        match field {
+            0 => modified.version.patch += 1,
+            1 => modified.size += 1,
+            _ => modified.hash = "b".repeat(64),
+        }
+        assert!(authenticate(modified.clone(), msg.as_bytes(), SIG, &key).is_err());
+        assert!(authenticate(modified.clone(), modified.manifest().as_bytes(), SIG, &key).is_err());
+    }
+}
+
+#[test]
+fn missing_pin_disables_checks_and_legacy_assets_are_rejected() {
+    assert!(public_key("").is_err());
+    assert!(public_key("not a public key").is_err());
+    assert_ne!(PIN.trim(), TEST_KEY.trim());
+    if public_key(PIN).is_err() {
+        assert!(Updater::new(crossbeam_channel::bounded(1).0).is_none());
+        assert!(matches!(check(VERSION), Err(DISABLED)));
+    }
+    for index in 0..3 {
+        let mut value = release("v0.10.0");
+        let assets = value["assets"].as_array_mut().unwrap();
+        assets.push(assets[index].clone());
+        assert!(parse(&value).is_err());
+        value["assets"].as_array_mut().unwrap().truncate(3);
+        value["assets"][index]["browser_download_url"] = json!("https://example.org/");
+        assert!(parse(&value).is_err());
+        value["assets"].as_array_mut().unwrap().remove(index);
+        assert!(parse(&value).is_err());
+    }
+    let mut legacy = release("v0.10.0");
+    let mut old = legacy["assets"][0].clone();
+    old["name"] = json!("pdfast.exe");
+    legacy["assets"].as_array_mut().unwrap().push(old);
+    assert!(parse(&legacy).is_err());
+    assert!(
+        select(&serde_json::to_vec(&release("v0.2.2")).unwrap(), VERSION)
+            .unwrap()
+            .is_none()
     );
 }
