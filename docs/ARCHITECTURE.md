@@ -1,6 +1,6 @@
-# Arsitektur PDFast v0.2.4
+# Arsitektur PDFast v0.3.0
 
-Dokumen ini menjelaskan kode desktop. [PRD](PRD.md) mencatat sasaran produk. Pengukuran kinerja terakhir untuk v0.2.2 tersedia di [laporan benchmark](PERFORMANCE_022.md).
+Dokumen ini menjelaskan kode desktop. [PRD](PRD.md) mencatat sasaran produk. Pengukuran kinerja untuk v0.3.0 tersedia di [laporan benchmark](PERFORMANCE_030.md).
 
 ## Batas proses
 
@@ -25,7 +25,7 @@ pdfast --pdfast-worker  (satu proses per dokumen yang dimuat)
 
 1. [App](../crates/pdf-app/src/app.rs) menerima hingga delapan tab. Tab yang belum aktif cukup menyimpan path dan kontrol baca. Saat dipilih, status bergerak dari Dormant ke Loading, lalu Ready, Password atau Error.
 2. [Worker Rayon](../crates/pdf-app/src/worker.rs) menjalankan tugas tanpa menunggu parsing di thread UI. Saluran balasan menampung hingga 12 pesan. ID dokumen membedakan balasan yang masih berlaku dari balasan untuk tab yang sudah dilepas.
-3. [Session](../crates/pdf-app/src/worker/isolated.rs) membuat proses dengan executable yang sama. Path, ukuran file dan kata sandi dikirim lewat stdin. Metadata halaman dikembalikan lewat stdout. Mutex menserialkan permintaan per dokumen. Pesan terstruktur memakai JSON dengan prefiks panjang. Piksel dikirim sebagai byte biner dengan ukuran yang dihitung dari dimensi dan format.
+3. [Session](../crates/pdf-app/src/worker/isolated.rs) membuat proses dengan executable yang sama. Proses utama membuka file dan memeriksa metadata dari handle. Setelah worker siap, ukuran dan kata sandi dikirim lewat stdin, diikuti byte PDF sepanjang ukuran yang sudah diperiksa. Path dan handle file tetap di proses utama. Metadata halaman dikembalikan lewat stdout. Mutex menserialkan permintaan per dokumen. Pesan terstruktur memakai JSON dengan prefiks panjang. Piksel dikirim sebagai byte biner dengan ukuran yang dihitung dari dimensi dan format.
 4. Saat berpindah tab biasa, aplikasi melepas proses, cache, indeks teks dan seleksi. Pemulihan membaca ulang file, mengembalikan posisi dan mengulang pencarian bila perlu. Tab dengan kata sandi atau pekerjaan cetak aktif mempertahankan prosesnya.
 
 ## Dari halaman ke piksel
@@ -49,7 +49,7 @@ pdfast --pdfast-worker  (satu proses per dokumen yang dimuat)
 | 896 MiB | Jumlah anggaran reservasi worker dalam satu aplikasi |
 | 224 MiB + ukuran file | Batas ruang alamat yang diminta saat membuka dokumen pada Unix |
 
-Job Object juga membatasi jumlah proses dalam job dan menghentikannya ketika handle terakhir ditutup. Worker tetap memiliki izin pengguna. Akses file dan jaringan belum diisolasi oleh sandbox OS. Pemanggil langsung pustaka pdf-core tidak otomatis mendapatkan perlindungan proses desktop. Lihat [batas keamanan](../SECURITY.md) dan [Fase 3](PHASE3.md).
+Job Object juga membatasi jumlah proses dalam job dan menghentikannya ketika handle terakhir ditutup. [Launcher Windows](../crates/pdf-windows/src/sandbox.rs) membuat profil AppContainer unik tanpa kapabilitas. CreateProcessW menahan thread utama sampai SID, status AppContainer, daftar kapabilitas kosong dan pemasangan Job Object terverifikasi. Handle yang diwariskan terbatas pada kedua ujung pipe milik anak dan NUL untuk stderr. Lingkungan awal berisi SystemRoot dan LOCALAPPDATA. Worker memeriksa kembali token sebelum membaca stdin. Peluncuran gagal jika isolasi gagal. Watchdog menghentikan worker dan meminta Windows menghapus profil ketika sesi berakhir. Penghentian paksa aplikasi atau kegagalan penghapusan dapat menyisakan profil. Unix masih memakai batas memori dan izin pengguna. Pemanggil langsung pustaka pdf-core tidak otomatis mendapatkan perlindungan proses desktop. Lihat [batas keamanan](../SECURITY.md) dan [Fase 3](PHASE3.md).
 
 [Updater](../crates/pdf-app/src/app/update.rs) berjalan pada Windows x64 jika build memuat kunci publik Minisign Ed25519. GitHub menyediakan metadata dan file. Aplikasi memilih versi stabil lebih baru, membatasi URL dan ukuran, lalu membandingkan manifest dengan representasi kanonis metadata. Verifikasi tanda tangan menghasilkan kandidat terverifikasi yang diperlukan untuk menawarkan dan mengunduh pembaruan.
 

@@ -2,17 +2,17 @@
 
 Pembaca PDF desktop dengan antarmuka berbahasa Inggris. Dokumen dibaca secara lokal dan tetap dapat dibuka tanpa koneksi internet. PDFast menggunakan Rust, egui, eframe, wgpu, Hayro, dan rstar. Tidak ada WebView, mesin JavaScript, akun, atau telemetri aplikasi.
 
-**Status v0.2.4 · Dalam pengembangan.** Tautan unduhan mengarah ke rilis stabil publik. Windows x64 adalah platform yang sudah diuji dengan jendela aplikasi. Linux dan macOS masih eksperimental. Pengujian otomatis pada Ubuntu tidak membuktikan bahwa interaksi desktop berjalan dengan baik.
+**Status v0.3.0 · Dalam pengembangan.** Tautan unduhan mengarah ke rilis stabil publik. Windows x64 adalah platform yang sudah diuji dengan jendela aplikasi. Linux dan macOS masih eksperimental. Pengujian otomatis pada Ubuntu tidak membuktikan bahwa interaksi desktop berjalan dengan baik.
 
-**Keamanan dokumen.** Proses PDF terpisah memiliki batas sumber daya. Worker masih berjalan dengan izin pengguna dan belum memiliki sandbox untuk akses file atau jaringan. Build pengembangan ini belum memiliki kunci publik produksi sehingga updater dinonaktifkan. Baca [batas perlindungan dan cara melapor](SECURITY.md).
+**Keamanan dokumen.** Proses PDF terpisah memiliki batas sumber daya. Pada Windows v0.3.0, setiap worker berjalan di AppContainer tanpa kapabilitas tambahan. Unix dan rilis publik v0.2.2 belum memiliki perlindungan ini. Build pengembangan ini belum memiliki kunci publik produksi sehingga updater dinonaktifkan. Baca [batas perlindungan dan cara melapor](SECURITY.md).
 
-**Bukti performa.** Pada [uji v0.2.2](docs/PERFORMANCE_022.md) dengan delapan tab PDF sintetis di satu mesin Windows, puncak RAM privat mencapai 40,57 MB untuk teks dan 60,65 MB untuk scan. Angka ini belum diukur ulang untuk v0.2.4. Sekitar 60 iterasi/detik dicapai tanpa presentasi layar. Jendela aktual berjalan sekitar 32 FPS pada sesi tersebut. Uji cetak mencakup rasterisasi tanpa printer fisik.
+**Hasil lokal v0.3.0.** Pada [uji Windows](docs/PERFORMANCE_030.md), 108 dari 109 PDF publik berhasil merender halaman sampel. Satu scan melebihi batas piksel. Pada delapan tab sintetis, puncak RAM privat gabungan mencapai 43,12 MB untuk teks dan 59,50 MB untuk scan. RFC 9000 mencapai 46,89 MB. Jendela di sesi Remote Display belum mencapai 60 FPS. Pengujian cetak hanya mencakup rasterisasi.
 
 ## Unduh dan perbarui di Windows x64
 
 [Rilis publik](https://github.com/onlypasha/PDFast/releases/latest) terakhir saat dokumen ini ditulis adalah v0.2.2. Versi itu belum memverifikasi tanda tangan. **Pengguna v0.2.2 perlu migrasi manual satu kali** setelah rilis bertanda tangan tersedia. Ikuti [panduan verifikasi dan migrasi](docs/SIGNED_UPDATES.md) sebelum menjalankan unduhan. Jangan gunakan tombol update versi lama untuk transisi ini.
 
-Pada build v0.2.4 yang dikompilasi dengan kunci publik tepercaya, PDFast memeriksa GitHub saat startup dan setiap 24 jam. Permintaan HTTPS tidak menyertakan path, riwayat atau isi PDF. Aplikasi memeriksa manifest dan tanda tangan Minisign sebelum menawarkan versi baru. Pilih **Update & Restart** untuk mengunduh executable atau **Later** untuk menunda. Versi lama dicadangkan di folder `PDFast-backup-v…` sebelum penggantian.
+Pada build v0.3.0 yang dikompilasi dengan kunci publik tepercaya, PDFast memeriksa GitHub saat startup dan setiap 24 jam. Permintaan HTTPS tidak menyertakan path, riwayat atau isi PDF. Aplikasi memeriksa manifest dan tanda tangan Minisign sebelum menawarkan versi baru. Pilih **Update & Restart** untuk mengunduh executable atau **Later** untuk menunda. Versi lama dicadangkan di folder `PDFast-backup-v…` sebelum penggantian.
 
 `PDFAST_NO_UPDATE_CHECK=1` menonaktifkan pemeriksaan otomatis. **File → Check for Updates** tersedia hanya pada build yang memiliki kunci tepercaya. Kunci publik ditanam saat kompilasi. Salinan file kunci di samping aplikasi tidak mengaktifkan updater.
 
