@@ -1,131 +1,58 @@
-# Technical Architecture: PDFast (Pure-Rust PDF Viewer)
+# Arsitektur PDFast v0.2.3
 
-## 1. Prinsip Arsitektur
+Dokumen ini menjelaskan kode desktop. [PRD](PRD.md) mencatat sasaran produk. Pengukuran kinerja terakhir untuk v0.2.2 tersedia di [laporan benchmark](PERFORMANCE_022.md).
 
-1. **100% Pure Rust:** Seluruh *pipeline*—mulai dari *parsing* byte PDF, dekompresi, *font shaping*, rasterisasi, hingga GUI—ditulis dalam Rust murni untuk menjamin *memory safety* dan kemudahan *cross-compilation*.
+## Batas proses
 
-2. **Non-Blocking UI Thread:** *Main thread* (`egui`) hanya bertugas menggambar antarmuka, membaca input pengguna, dan menampilkan tekstur GPU yang sudah siap. Semua pekerjaan berat (*parsing* dan rasterisasi) dieksekusi secara asinkron di *worker pool*.
-
-3. **Decoupled Workspace:** Memisahkan logika inti PDF (*engine*) dari lapisan antarmuka (`egui`) agar mudah diuji (*unit test*) dan dikembangkan oleh AI *coding agent* secara modular.
-
-## 2. Pemetaan 4 Tahap Pipeline & Crate Pure Rust
-
-| Tahap Pipeline | Tanggung Jawab | Crate Pure Rust | 
-| ----- | ----- | ----- | 
-| **1. Parsing** | Membaca tabel `xref`, struktur objek, dekripsi (RC4/AES), dekompresi *stream* (`FlateDecode`, `DCTDecode`, `LZW`). | `hayro-syntax`, `flate2` (`miniz_oxide`), `zune-jpeg`, `weezl` | 
-| **2. Interpretasi** | Mengeksekusi *content stream* (`BT`, `Tf`, `Td`, `Tj`, vektor, matriks transformasi), membaca *glyph* font, dan konversi warna CMYK/ICC $\rightarrow$ sRGB. | `hayro-interpret`, `skrifa`, `read-fonts`, `moxcms` | 
-| **3. Rasterisasi** | Mengubah instruksi vektor dan *outline* font menjadi *bitmap* RGBA (piksel). | `hayro`, `tiny-skia` (CPU *tile rasterizer*) | 
-| **4. Presentasi UI & Interaksi** | Render tekstur ke layar, *tile caching*, *text selection*, *search*, *file dialog*, dan *clipboard*. | `egui`, `eframe` (`wgpu`), `rayon`, `lru`, `rstar`, `arboard`, `rfd` | 
-
-## 3. Struktur Proyek (Cargo Workspace)
-
-```
-pdfast/
-├── Cargo.toml                  # Workspace manifest
-├── crates/
-│   ├── pdf-core/               # Tahap 1-3: Wrapper hayro, lazy doc loader, tile renderer, text extractor
-│   │   ├── Cargo.toml
-│   │   └── src/
-│   │       ├── lib.rs
-│   │       ├── document.rs     # Abstraksi dokumen & metadata halaman
-│   │       ├── renderer.rs     # Rasterisasi halaman penuh & tile-based
-│   │       ├── text_index.rs   # Ekstraksi bounding box karakter & R-tree (rstar)
-│   │       └── security.rs     # Hard resource caps (batas ukuran file, halaman, & dimensi tile)
-│   └── pdf-app/                # Tahap 4: Aplikasi desktop PDFast (egui + eframe)
-│       ├── Cargo.toml
-│       └── src/
-│           ├── main.rs         # Entry point, CLI args, inisialisasi eframe/wgpu
-│           ├── app.rs          # State utama aplikasi & multi-tab management
-│           ├── worker.rs       # Background thread pool & channel komunikasi
-│           ├── cache.rs        # LRU Texture Cache (egui::TextureHandle)
-│           └── ui/
-│               ├── mod.rs
-│               ├── toolbar.rs  # Top bar (Open, Zoom, Page Jump, Theme)
-│               ├── sidebar.rs  # Table of Contents & Thumbnails
-│               └── viewport.rs # Canvas scrollable, tile compositor, & text selection overlay
-
+```text
+pdfast  (satu jendela per profil)
+  ├─ egui / eframe / wgpu     input, tata letak, cache GPU
+  ├─ instance dan profil      penerusan path, riwayat dan posisi baca
+  ├─ Rayon                    dua thread untuk tugas latar, IPC dan indeks R-tree
+  ├─ cetak Windows            thread terpisah, berbagi proses dokumen
+  └─ updater Windows x64      pemeriksaan otomatis, unduhan atas persetujuan
+          │
+  pipe per dokumen melalui worker.rs dan worker/isolated.rs
+          │
+pdfast --pdfast-worker  (satu proses per dokumen yang dimuat)
+  ├─ pdf-core                 validasi, Hayro, teks, outline
+  └─ vello_cpu                rasterisasi, filter, pengemasan piksel
 ```
 
-## 4. Arsitektur Threading & Aliran Data (Data Flow)
+[main.rs](../crates/pdf-app/src/main.rs) memilih mode worker sebelum inisialisasi jendela. [Instance](../crates/pdf-app/src/instance.rs) memakai kunci profil dan antrean file untuk meneruskan path ke jendela aktif. [Profil](../crates/pdf-app/src/app/profile.rs) menyimpan tema, preferensi dan riwayat lokal. Pengguna Windows dapat mengubah direktori lewat `PDFAST_PROFILE_DIR`.
 
-Karena `egui` adalah *Immediate-Mode GUI* yang memanggil `update()` setiap *frame* (\~16ms pada 60 FPS), proses rasterisasi tidak boleh dilakukan di dalam `update()`.
+## Siklus hidup dokumen
 
-```
-[UI Thread: egui::Context]
-   │
-   ├─ 1. Hitung halaman & koordinat tile yang terlihat di Viewport
-   ├─ 2. Cek LRU Texture Cache:
-   │      ├─ ADA   ──> Render egui::TextureHandle langsung ke layar
-   │      └─ TIDAK ──> Tampilkan placeholder + kirim RenderRequest via crossbeam-channel
-   │
-   ▼ (Channel: RenderRequest { doc_id, page_idx, zoom, tile_rect })
-[Background Worker Pool: rayon]
-   │
-   ├─ 3. Ambil referensi halaman (Arc<PdfDocument>)
-   ├─ 4. Rasterisasi area tile_rect dengan hayro/tiny-skia -> RGBA Vec<u8>
-   ├─ 5. Kirim hasil (RenderResponse { key, ColorImage }) kembali ke UI Thread
-   └─ 6. Panggil ctx.request_repaint() agar egui segera menggambar ulang
-   │
-   ▼ (Channel: RenderResponse)
-[UI Thread: egui::Context]
-   │
-   └─ 7. Upload ColorImage ke GPU (ctx.load_texture) & simpan ke LRU Cache
+1. [App](../crates/pdf-app/src/app.rs) menerima hingga delapan tab. Tab yang belum aktif cukup menyimpan path dan kontrol baca. Saat dipilih, status bergerak dari Dormant ke Loading, lalu Ready, Password atau Error.
+2. [Worker Rayon](../crates/pdf-app/src/worker.rs) menjalankan tugas tanpa menunggu parsing di thread UI. Saluran balasan menampung hingga 12 pesan. ID dokumen membedakan balasan yang masih berlaku dari balasan untuk tab yang sudah dilepas.
+3. [Session](../crates/pdf-app/src/worker/isolated.rs) membuat proses dengan executable yang sama. Path, ukuran file dan kata sandi dikirim lewat stdin. Metadata halaman dikembalikan lewat stdout. Mutex menserialkan permintaan per dokumen. Pesan terstruktur memakai JSON dengan prefiks panjang. Piksel dikirim sebagai byte biner dengan ukuran yang dihitung dari dimensi dan format.
+4. Saat berpindah tab biasa, aplikasi melepas proses, cache, indeks teks dan seleksi. Pemulihan membaca ulang file, mengembalikan posisi dan mengulang pencarian bila perlu. Tab dengan kata sandi atau pekerjaan cetak aktif mempertahankan prosesnya.
 
-```
+## Dari halaman ke piksel
 
-## 5. Desain Komponen Kritis
+- [Viewport](../crates/pdf-app/src/ui/viewport.rs) menangani transformasi, rotasi dan zoom. Hingga skala 1,5, halaman yang muat dalam batas bitmap dapat dirender utuh. Di atasnya, tile berukuran hingga 512 × 512 piksel fisik. Selama zoom, pratinjau dapat dipakai hingga detail siap.
+- [Renderer](../crates/pdf-core/src/renderer.rs) memeriksa kelayakan halaman dan tile. Hayro memakai vello_cpu. [Jalur JPEG](../crates/pdf-core/src/jpeg.rs) dapat mendekode langsung ke RGBA untuk satu citra JPEG baseline DeviceRGB opak tanpa pengecilan atau operasi tambahan yang tidak didukung. Kasus lain kembali ke jalur Hayro.
+- [Pengemas](../crates/pdf-core/src/pixels.rs) memilih bidang warna seragam, abu-abu R8, indeks palet R8/R16, blok 8 × 8 atau RGBA. [Shader](../crates/pdf-app/src/cache/packed.wgsl) memulihkan warna sebelum interpolasi. Jalur thumbnail dan cetak tetap menggunakan RGBA.
+- [Cache LRU](../crates/pdf-app/src/cache.rs) memakai ID dokumen dan spesifikasi tile sebagai kunci. Anggaran mengikuti kebutuhan area terlihat dan prefetch, ditambah 512 KiB. Jalur GPU adaptif memakai 2–48 MiB dan jalur tekstur biasa 8–48 MiB, hingga 512 entri. Ini anggaran data gambar. Driver dan buffer sementara dapat memakai memori tambahan.
+- [Teks](../crates/pdf-core/src/text_index.rs) berasal dari glyph Unicode. Pencarian dibagi per kelompok halaman. UI memakai indeks spasial untuk seleksi. PDF gambar tanpa lapisan teks memerlukan OCR eksternal.
 
-### A. Tile-Based Rendering & LRU Cache
+## Integrasi OS dan kepercayaan
 
-* **Masalah:** Merender 1 halaman A4 pada *zoom* 400% menghasilkan gambar \~2400x3400 piksel (\~32 MB per halaman). Jika pengguna menggulir 20 halaman, RAM langsung melonjak > 600 MB.
+[Crate pdf-windows](../crates/pdf-windows/src/lib.rs) membungkus operasi Win32 melalui windows-sys, termasuk pemanggilan unsafe. Operasi ini mencakup Job Object, dialog dan antrean cetak, fokus jendela dan pendaftaran pembaca. [Cetak](../crates/pdf-app/src/app/printing.rs) memakai warna asli, memeriksa pembatalan per potongan hingga 1 MiB dan menggabungkan hingga empat potongan pada halaman dengan XObject.
 
-* **Solusi:**
+| Batas | Cakupan |
+| --- | --- |
+| 512 MiB, 20.000 halaman | Dokumen sumber |
+| 4.194.304 piksel, sisi hingga 4096 | Satu bitmap keluaran |
+| 12 detik | Batas waktu satu permintaan IPC |
+| 96 MiB + ukuran file | Batas memori komit satu worker Windows |
+| 896 MiB | Jumlah anggaran reservasi worker dalam satu aplikasi |
+| 224 MiB + ukuran file | Batas ruang alamat yang diminta saat membuka dokumen pada Unix |
 
-  * Jika *zoom* $\le 150\%$, render 1 halaman sebagai satu *tile* utuh.
+Job Object juga membatasi jumlah proses dalam job dan menghentikannya ketika handle terakhir ditutup. Worker tetap memiliki izin pengguna. Akses file dan jaringan belum diisolasi oleh sandbox OS. Pemanggil langsung pustaka pdf-core tidak otomatis mendapatkan perlindungan proses desktop. Lihat [batas keamanan](../SECURITY.md) dan [Fase 3](PHASE3.md).
 
-  * Jika *zoom* $> 150\%$, pecah halaman menjadi *grid* berukuran `512x512` piksel. Hanya *tile* yang beririsan dengan *viewport* aktif (+ margin *preload* 1 halaman di atas/bawah) yang dikirim ke *worker*.
+[Updater](../crates/pdf-app/src/app/update.rs) memeriksa GitHub Releases di Windows x64. Instalasi memerlukan persetujuan. Sebelum mengganti file, updater memeriksa versi, URL, ukuran hingga 64 MiB, SHA-256 dan format PE x64. GitHub menyediakan metadata dan binary. Verifikasi tanda tangan independen belum tersedia.
 
-  * Gunakan `lru::LruCache<TileKey, egui::TextureHandle>` dengan batas kapasitas (misal: maksimal 150 MB tekstur GPU). Tekstur yang tergusur otomatis di-*drop* oleh Rust sehingga memori GPU/RAM langsung bebas.
+## Pengujian
 
-### B. Sistem Seleksi Teks (*Spatial Text Index*)
-
-* Saat halaman pertama kali diakses, *worker* mengekstrak daftar *glyph* beserta *bounding box* `(x_min, y_min, x_max, y_max)` dalam koordinat PDF (72 DPI, titik asal di kiri-bawah).
-
-* Data ini dimasukkan ke dalam **`rstar::RTree`** per halaman.
-
-* Ketika pengguna melakukan *click & drag* di `viewport.rs`:
-
-  1. Konversi koordinat mouse layar (`egui::Pos2`) ke koordinat PDF menggunakan matriks inversi *zoom* & *scroll offset*.
-
-  2. Lakukan *query* ke `RTree` untuk menemukan karakter awal dan akhir yang terseleksi.
-
-  3. Gambar kotak semi-transparan biru di atas *bitmap* menggunakan `egui::Painter::rect_filled`.
-
-  4. Saat pengguna menekan `Ctrl+C`, gabungkan string karakter yang terseleksi dan kirim ke *clipboard* menggunakan `arboard`.
-
-### C. Keamanan & Guardrails (`security.rs`)
-
-* **Zero Script Execution:** Tidak mengimplementasikan interpreter JavaScript untuk objek `/JS` atau `/JavaScript`.
-
-* **Hard Resource Caps:**
-
-  * Ukuran file maksimal 512 MiB.
-
-  * Batas maksimal halaman (default: 20.000 halaman).
-
-  * Batas bitmap keluaran 4.194.304 piksel dan sisi 4.096 piksel. Gambar sumber dibatasi hingga 16.777.216 piksel dan sisi 8.192 piksel.
-
-  * Setiap dokumen diproses di proses anak terpisah. Di Windows, aplikasi memasang Job Object sebelum mengirim path dan kata sandi lewat pipe. Kuota memori komit per proses adalah ukuran file ditambah 96 MiB. Aplikasi menghentikan proses yang tidak menyelesaikan satu permintaan dalam 12 detik. Lihat [batas pemrosesan dan hasil pengujian Fase 3](PHASE3.md).
-
-## 6. Konfigurasi Build Rilis (Optimasi Ukuran & Kecepatan)
-
-Tambahkan profil berikut pada `Cargo.toml` root untuk menghasilkan *binary* tunggal **PDFast** yang ringkas dan kencang:
-
-```toml
-[profile.release]
-opt-level = 3
-lto = "thin"
-codegen-units = 1
-strip = true
-panic = "abort"
-```
+Tes unit UI dapat menggunakan dokumen lokal langsung. [Tes integrasi worker](../crates/pdf-app/tests/worker.rs) menjalankan executable sebenarnya. [Panduan kontribusi](../CONTRIBUTING.md) mencakup audit dan tes acak. CI tidak menguji presentasi monitor, driver printer fisik atau instalasi pembaruan.

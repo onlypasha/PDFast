@@ -2,6 +2,12 @@
 
 Pembaca PDF desktop dengan antarmuka berbahasa Inggris. Dokumen dibaca secara lokal dan tetap dapat dibuka tanpa koneksi internet. PDFast menggunakan Rust, egui, eframe, wgpu, Hayro, dan rstar. Tidak ada WebView, mesin JavaScript, akun, atau telemetri aplikasi.
 
+**Status v0.2.3 · Dalam pengembangan.** Tautan unduhan mengarah ke rilis stabil publik. Windows x64 adalah platform yang sudah diuji dengan jendela aplikasi. Linux dan macOS masih eksperimental. Pengujian otomatis pada Ubuntu tidak membuktikan bahwa interaksi desktop berjalan dengan baik.
+
+**Keamanan dokumen.** Proses PDF terpisah memiliki batas sumber daya. Worker masih berjalan dengan izin pengguna dan belum memiliki sandbox untuk akses file atau jaringan. Updater masih memercayai metadata GitHub. Baca [batas perlindungan dan cara melapor](SECURITY.md).
+
+**Bukti performa.** Pada [uji v0.2.2](docs/PERFORMANCE_022.md) dengan delapan tab PDF sintetis di satu mesin Windows, puncak RAM privat mencapai 40,57 MB untuk teks dan 60,65 MB untuk scan. Angka ini belum diukur ulang untuk v0.2.3. Sekitar 60 iterasi/detik dicapai tanpa presentasi layar. Jendela aktual berjalan sekitar 32 FPS pada sesi tersebut. Uji cetak mencakup rasterisasi tanpa printer fisik.
+
 ## Unduh dan perbarui di Windows x64
 
 Unduh [pdfast.exe](https://github.com/onlypasha/PDFast/releases/latest/download/pdfast.exe) dari [rilis stabil terbaru](https://github.com/onlypasha/PDFast/releases/latest). Simpan di folder yang bisa kamu tulisi dan jalankan langsung. Untuk memeriksa unduhan, cocokkan hasil `Get-FileHash .\pdfast.exe -Algorithm SHA256` dengan `SHA256SUMS.txt` pada rilis yang sama.
@@ -14,7 +20,7 @@ Rilis berikutnya perlu memakai tag stabil `vMAJOR.MINOR.PATCH` yang sama dengan 
 
 ## Menjalankan
 
-Gunakan Rust stable beserta linker platform. Untuk Windows gunakan toolchain MSVC dan Visual Studio Build Tools dengan komponen Desktop development with C++ serta Windows SDK. Aplikasi memakai DirectX 12 di Windows, Metal di macOS, dan Vulkan atau OpenGL ES di Linux.
+Gunakan Rust stable beserta linker platform. Untuk Windows gunakan toolchain MSVC dan Visual Studio Build Tools dengan komponen Desktop development with C++ serta Windows SDK. Konfigurasi build memilih DirectX 12 di Windows, Metal di macOS, dan Vulkan atau OpenGL ES di Linux.
 
 ```powershell
 cargo build --release --locked
@@ -60,19 +66,11 @@ Pencarian mengabaikan kapitalisasi dan merapatkan spasi termasuk pergantian bari
 
 ## Implementasi
 
-- `crates/pdf-core` memuat dokumen, memeriksa ukuran, dan merender halaman atau tile dengan `hayro::render_into`. Hayro 0.10 menggunakan rasterizer Rust `vello_cpu`.
-- `crates/pdf-windows` membatasi pemanggilan Win32 melalui `windows-sys` untuk dialog dan antrean cetak, izin fokus jendela, dan pendaftaran aplikasi atas pilihan pengguna. Parser dan UI tetap memakai `forbid(unsafe_code)`.
-- `crates/pdf-app` mengelola jendela, input, hingga delapan tab dan cache tekstur LRU. Setiap dokumen diproses terpisah dengan executable yang sama. Worker Rayon mengirim permintaan lewat pipe dan menerima piksel langsung ke buffer RGBA egui. Kata sandi dikirim melalui pipe saat membuka file.
-- Sejak v0.2.1, tab baru memuat PDF saat pertama kali dipilih. Tab biasa melepas proses dan cache saat ditinggalkan, lalu membaca ulang file saat dipilih kembali. Posisi, zoom, rotasi, filter, panel dan kueri pencarian dipertahankan. Seleksi teks dilepas. File yang dipindahkan atau dihapus saat tab tidak aktif perlu dibuka kembali dari lokasi yang tersedia. Tab yang telah dibuka dengan kata sandi dan tab yang sedang mencetak tetap aktif.
-- Zoom hingga 150% memakai satu bitmap per halaman jika ukurannya aman. Zoom lebih besar atau halaman yang melewati batas bitmap memakai tile hingga 512 × 512 piksel fisik. Halaman yang terlihat diprioritaskan, lalu halaman sebelum dan sesudahnya. Untuk halaman bertile, hanya baris terdekat pada halaman tetangga yang dimuat lebih awal.
-- Saat zoom dengan roda mouse, posisi dan skala mengikuti input memakai pratinjau. Aplikasi mulai merender resolusi akhir setelah jeda input 65 ms.
-- Batas file 512 MiB, 20.000 halaman, dan maksimal 4.194.304 piksel per bitmap keluaran. Cache tekstur mengikuti kebutuhan halaman dan tile dalam rentang 8–48 MiB.
-- Di Windows, Job Object membatasi memori komit proses PDF hingga 96 MiB ditambah ukuran file. Bila proses gagal atau permintaan melewati 12 detik, aplikasi menampilkan pesan di tab tersebut. Batas ini berlaku untuk pemrosesan PDF di aplikasi desktop. Lihat [cakupan, pengujian dan batas keamanan Fase 3](docs/PHASE3.md).
+- `pdf-app` menangani jendela, delapan tab, pencarian, seleksi, pratinjau, dan cache GPU. Tab biasa melepas worker dan cache saat ditinggalkan. Tab berkata sandi dan tab yang sedang mencetak tetap aktif.
+- `pdf-core` membaca PDF dengan Hayro, membatasi pekerjaan render, mengekstrak teks dan menyiapkan data piksel. Worker mengirim data tampilan melalui pipe. Format penyimpanan mengikuti isi gambar.
+- `pdf-windows` menangani Job Object, integrasi jendela, pendaftaran pembaca dan pencetakan lewat Win32.
 
-- Ekstraksi posisi karakter memakai glyph Unicode Hayro. Indeks spasial R-tree dibatasi empat halaman pada tab aktif. Pencarian di worker membaca halaman satu per satu dan menyimpan posisi hasil saja. Egui meneruskan perintah salin ke clipboard sistem.
-- Sidebar memuat thumbnail yang terlihat sesuai kebutuhan dengan maksimum 12 tekstur. Render thumbnail dan halaman dengan XObject berbagi batas satu proses dekode sekaligus.
-
-Lihat [PRD](docs/PRD.md), [arsitektur](docs/ARCHITECTURE.md), dan [hasil serta batasan Fase 2](docs/PHASE2.md).
+Lihat [arsitektur aktual](docs/ARCHITECTURE.md), [PRD](docs/PRD.md) dan [pengujian batas sumber daya](docs/PHASE3.md).
 
 ## Verifikasi
 
@@ -89,7 +87,13 @@ Lihat [evaluasi wgpu dan DX12](docs/DX12_EVALUATION.md) untuk perbandingan batas
 ```powershell
 cargo fmt --all -- --check
 cargo test --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```
 
 PDF sintetis di `crates/pdf-core/tests/fixtures` memakai password uji `reader` untuk RC4-128, AES-128, dan AES-256. Tes juga membandingkan hasil render sebagian dengan piksel halaman penuh, memeriksa rotasi, filter, batas input, konversi koordinat, dan cakupan tile.
+
+[CI](.github/workflows/ci.yml) memeriksa format, Clippy, tes dan build Windows serta Ubuntu. Audit dependensi dan tes render acak juga dijadwalkan setiap hari. Lihat [panduan kontribusi](CONTRIBUTING.md) untuk mengulang pemeriksaan lokal.
+
+## Lisensi
+
+Kode PDFast tersedia di bawah [Apache License 2.0](LICENSE). Dependensi dan font yang disertakan memiliki lisensi masing-masing. Lihat [catatan audit](docs/AUDIT_023.md).
