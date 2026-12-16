@@ -58,3 +58,81 @@ fn private_password_pipe_and_failed_document_do_not_affect_another_tab() {
     assert_eq!(healthy.page_text(0).text, "Alpha Beta 1\nSecond line");
     assert!(!healthy.failed());
 }
+
+/// Run with tools/corpus.ps1 after building the release viewer.
+#[test]
+#[ignore = "requires the pinned public PDF corpus"]
+fn public_corpus() {
+    use std::io::Write;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .canonicalize()
+        .unwrap();
+    let exe = root
+        .join("release")
+        .join(format!("pdfast{}", std::env::consts::EXE_SUFFIX));
+    assert!(exe.exists());
+    let mut results = std::fs::File::create(root.join("corpus-results.csv")).unwrap();
+    writeln!(results, "file,pages,sampled,first_page_chars,status").unwrap();
+    let mut failures = 0;
+    for row in include_str!("../../../docs/profiling/corpus-030.csv")
+        .lines()
+        .skip(1)
+    {
+        let file = row.split(',').next().unwrap().trim_matches('"');
+        // The pinned 1930 form contains 1-bit CCITT images over 21 MP
+        // on every page. Require a clean refusal, never a worker exit.
+        let oversized = file == "f1040--1930.pdf";
+        let (mut count, mut sampled, mut chars) = (0, 0, 0);
+        let outcome = (|| {
+            let doc = isolated::Document::open_in(&exe, &root.join("real").join(file), "")
+                .map_err(|_| "open")?;
+            count = doc.sizes.len();
+            chars = doc.page_text(0).text.chars().count();
+            if doc.failed() {
+                return Err("text");
+            }
+            let mut pages = vec![0, count / 2, count - 1];
+            pages.dedup();
+            for page in pages {
+                let dims = doc.sizes[page].ok_or("dimensions")?;
+                let size = dims.map(|v| (800. * v / dims[0].max(dims[1])).round().max(1.) as u32);
+                let tile = Tile {
+                    page,
+                    origin: [0, 0],
+                    full: size,
+                    size,
+                    turns: 0,
+                    filter: Filter::Original,
+                };
+                let result = doc.display(tile);
+                if oversized {
+                    if result.is_some() || doc.failed() {
+                        return Err("unexpected image limit behavior");
+                    }
+                    let _ = doc.outline();
+                    if doc.failed() {
+                        return Err("worker stopped after rejection");
+                    }
+                    continue;
+                }
+                let (_, pixels) = result.ok_or("render")?;
+                if pixels.is_empty() || doc.failed() {
+                    return Err("pixels");
+                }
+                sampled += 1;
+            }
+            Ok(())
+        })();
+        failures += usize::from(outcome.is_err());
+        writeln!(
+            results,
+            "{file},{count},{sampled},{chars},{}",
+            outcome
+                .err()
+                .unwrap_or(if oversized { "image_limit" } else { "ok" })
+        )
+        .unwrap();
+    }
+    assert_eq!(failures, 0);
+}
