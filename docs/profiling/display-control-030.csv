@@ -1,0 +1,14 @@
+trace,pdf,phase,frames,fps,median_ms,p99_ms,above_100ms,private_peak
+control30-1-default-1,daily/text.pdf,idle,90,15.37,31.6891,572.5199,4,33480704
+control30-1-default-1,daily/text.pdf,scroll,300,5.7,95.7669,589.1319,58,38629376
+control30-1-default-1,daily/text.pdf,zoom,300,8.99,86.2852,573.1701,32,37363712
+control30-1-default-1,daily/text.pdf,tiled_scroll,300,5.65,96.1698,579.6124,64,42262528
+control30-2-default-1,real/f1040--1960.pdf,idle,90,5.48,95.5415,603.4907,18,32186368
+control30-2-default-1,real/f1040--1960.pdf,scroll,300,5.73,95.4402,586.8548,55,47648768
+control30-2-default-1,real/f1040--1960.pdf,zoom,300,5.6,95.8129,591.64,61,36806656
+control30-2-default-1,real/f1040--1960.pdf,tiled_scroll,300,5.59,96.1621,592.9281,67,53542912
+control30-3-default-1,daily/text.pdf,idle,90,5.65,95.3796,596.6091,19,32448512
+control30-3-default-1,daily/text.pdf,scroll,300,5.77,95.6446,592.2029,55,38703104
+control30-3-default-1,daily/text.pdf,zoom,300,5.64,96.1518,592.1637,60,36978688
+control30-3-default-1,daily/text.pdf,tiled_scroll,300,13.38,31.8397,576.4763,22,42975232
+control30-4-default-1,empty,idle,90,5.81,95.6691,570.3697,15,25522176

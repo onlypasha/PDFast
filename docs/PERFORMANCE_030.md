@@ -32,6 +32,23 @@ Pada sesi pertama IRS 1960, scroll mencapai 6,86 FPS, zoom 7,32 FPS dan scroll s
 
 Setiap sesi mengukur 300 interval scroll, 300 zoom dan 300 scroll setelah zoom. FPS dihitung dari kebalikan rata-rata interval. Benchmark jendela mencatat waktu antarpembaruan eframe. Benchmark offscreen menunggu penyelesaian DX12 dan menjadwalkan input 60 Hz tanpa presentasi monitor. Kolom work mengukur pemrosesan UI sampai GPU selesai tanpa jeda penjadwalan. Preview dapat terlihat saat tile resolusi penuh belum siap. Uji v0.2.2 sebelumnya menjalankan skenario jendela tanpa pencarian aktif sehingga selisih RAM tidak dapat diatribusikan seluruhnya ke AppContainer.
 
+## Kontrol sesi Remote Display
+
+Pengujian lanjutan 16 Desember menggunakan executable dengan SHA-256 yang sama. Windows mengidentifikasi sesi remote dengan desktop utama 32 Hz. Urutannya teks sintetis, IRS 1960, teks sintetis lagi, lalu jendela kosong tanpa dokumen atau worker. Setiap sesi menggunakan profil sementara baru. Skenario dokumen tetap membuka delapan tab. [Catatan per fase](profiling/display-control-030.csv) memuat 90 interval diam dan 300 interval per jenis gerakan. Angka di bawah dalam FPS.
+
+| Urutan | Diam | Scroll | Zoom | Scroll setelah zoom |
+| --- | ---: | ---: | ---: | ---: |
+| 1 · Teks | 15,37 | 5,70 | 8,99 | 5,65 |
+| 2 · IRS 1960 | 5,48 | 5,73 | 5,60 | 5,59 |
+| 3 · Teks | 5,65 | 5,77 | 5,64 | 13,38 |
+| 4 · Kosong | 5,81 | — | — | — |
+
+Pada fase diam benchmark terus meminta gambar ulang tanpa input gerak. Jendela kosong juga mengalami interval panjang dengan P99 570,37 ms. Perlambatan dapat muncul tanpa parser, decoding scan atau AppContainer. Hasil ini mengarahkan pengujian berikutnya ke jalur bersama dari event loop hingga presentasi DX12. Sesi ini belum mengukur dampak tambahan worker dibanding versi lama di layar fisik.
+
+Selama sesi teks kedua, proses Python terpisah mengukur [100 pasang waktu tunggu](profiling/display-waits-030.csv). Median tidur dengan target 16,67 ms mencapai 17,17 ms. Median panggilan [DwmFlush](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmflush) sesudahnya mencapai 73,30 ms. Panggilan ini menunggu presentasi dari sudut pandang proses penguji. Angka tersebut tidak mengukur antrean presentasi PDFast secara langsung. Beberapa tes Rust lokal berjalan selama dua sesi pertama. Beban sistem, komposisi Windows, driver dan koneksi remote masih perlu dipisahkan sebelum menyimpulkan penyebab.
+
+Setelah menyiapkan file uji di bawah, jalankan `python tools/display_control.py` untuk mengulang urutan jendela. Opsi `--probe` hanya menjalankan pengukuran waktu tunggu. Untuk pengujian lokal gunakan `python tools/display_control.py --local` dengan jendela pada layar utama. Opsi ini menolak sesi remote dan layar utama di bawah 59 Hz. Pengecekan tersebut hanya memastikan prasyarat, sedangkan hasil tetap perlu dinilai dari interval frame dan presentasi yang terlihat.
+
 ## Reproduksi di PowerShell dari root proyek
 
 ```powershell
