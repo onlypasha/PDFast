@@ -1,6 +1,7 @@
 [package]
 name = "pdf-app"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 
 [[bin]]
@@ -40,7 +41,7 @@ pdf-core = { path = "../pdf-core" }
 eframe = { version = "0.33.3", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
 crossbeam-channel = "0.5"
 rayon = "1.11"
-lru = "0.16"
+lru = "0.18.2"
 rfd = "0.15"
 
 # eframe with default features disabled needs an explicit native graphics backend.
