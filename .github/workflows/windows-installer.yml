@@ -43,7 +43,18 @@ jobs:
             }
             Start-Service seclogon
             $cred = [pscredential]::new("$env:COMPUTERNAME\$user", $password)
+            # Start-Process otherwise passes runneradmin's profile paths to the alternate login.
+            $homeDir = "C:\Users\$user"
             $opts = @{
+              Environment = @{
+                USERPROFILE = $homeDir
+                USERNAME = $user
+                HOMEPATH = "\Users\$user"
+                APPDATA = "$homeDir\AppData\Roaming"
+                LOCALAPPDATA = "$homeDir\AppData\Local"
+                TMP = "$homeDir\AppData\Local\Temp"
+                TEMP = "$homeDir\AppData\Local\Temp"
+              }
               FilePath = "$PSHOME\pwsh.exe"
               WorkingDirectory = $work
               Credential = $cred
