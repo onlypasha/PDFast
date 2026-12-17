@@ -26,7 +26,12 @@ def fixtures():
         (FOLDER / f'tab-{i}.pdf').write_bytes(make_pdf(100))
     # Each page is a standalone 3-megapixel JPEG, stored once in a PDF XObject.
     pdf = Canvas(str(FOLDER / 'scan.pdf'), pagesize=(600, 780), invariant=1)
-    font = ImageFont.truetype('C:/Windows/Fonts/arial.ttf', 25)
+    try:
+        font = ImageFont.truetype('C:/Windows/Fonts/arial.ttf', 25)
+    except OSError:
+        # Keep the Windows fixture unchanged. On Linux use Pillow's bundled
+        # fallback so crop/pixel regression tests also run headlessly.
+        font = ImageFont.load_default(size=25)
     for page in range(1, 13):
         image = Image.new('RGB', (1500, 1950), 'white')
         draw = ImageDraw.Draw(image)

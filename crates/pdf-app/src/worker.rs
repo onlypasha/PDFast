@@ -49,13 +49,32 @@ impl Worker {
         }
     }
     fn submit(&self, job: impl FnOnce() -> Reply + Send + 'static) {
+        self.submit_optional(move || Some(job()));
+    }
+    fn submit_optional(&self, job: impl FnOnce() -> Option<Reply> + Send + 'static) {
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
         self.pool.spawn_fifo(move || {
-            if tx.send(job()).is_ok() {
+            if let Some(reply) = job()
+                && tx.send(reply).is_ok()
+            {
                 ctx.request_repaint();
             }
         })
+    }
+    fn submit_document(
+        &self,
+        doc: Arc<Document>,
+        job: impl FnOnce(&Document) -> Option<Reply> + Send + 'static,
+    ) {
+        // Closed and parked tabs must not retain an isolated parser while jobs
+        // wait behind raster/IPC work. Hold a strong reference only for a
+        // running job, and release it before sending on the bounded channel.
+        let document = Arc::downgrade(&doc);
+        self.submit_optional(move || {
+            let doc = document.upgrade()?;
+            job(&doc)
+        });
     }
     pub fn pick(&self) {
         self.submit(|| {
@@ -136,14 +155,14 @@ impl Worker {
         });
     }
     pub fn text(&self, id: u64, page: usize, doc: Arc<Document>) {
-        self.submit(move || {
-            Reply::Text(
+        self.submit_document(doc, move |doc| {
+            Some(Reply::Text(
                 id,
                 page,
                 Box::new(
                     catch_unwind(AssertUnwindSafe(|| doc.page_text(page))).unwrap_or_default(),
                 ),
-            )
+            ))
         });
     }
     pub fn search(
@@ -154,36 +173,97 @@ impl Worker {
         generation: usize,
         token: std::sync::Weak<()>,
     ) {
-        self.submit(move || {
-            Reply::Found(
-                id,
-                generation,
-                catch_unwind(AssertUnwindSafe(|| {
-                    doc.search(&query, || token.strong_count() == 0)
-                }))
-                .unwrap_or_else(|_| SearchResults {
-                    incomplete: true,
-                    ..Default::default()
-                }),
-            )
+        self.submit_document(doc, move |doc| {
+            if token.strong_count() == 0 {
+                return None;
+            }
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                doc.search(&query, || token.strong_count() == 0)
+            }))
+            .unwrap_or_else(|_| SearchResults {
+                incomplete: true,
+                ..Default::default()
+            });
+            // An edit or tab change may have cancelled the running search.
+            (token.strong_count() != 0).then_some(Reply::Found(id, generation, result))
         });
     }
     pub fn copy(&self, id: u64, doc: Arc<Document>, first: Position, last: Position) {
-        self.submit(move || {
-            Reply::Copy(
+        self.submit_document(doc, move |doc| {
+            Some(Reply::Copy(
                 id,
                 catch_unwind(AssertUnwindSafe(|| doc.selection(first, last)))
                     .ok()
                     .flatten(),
-            )
+            ))
         });
     }
     pub fn outline(&self, id: u64, doc: Arc<Document>) {
-        self.submit(move || {
-            Reply::Outline(
+        self.submit_document(doc, move |doc| {
+            Some(Reply::Outline(
                 id,
                 catch_unwind(AssertUnwindSafe(|| doc.outline())).unwrap_or_default(),
-            )
+            ))
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn document() -> Arc<Document> {
+        Arc::new(
+            Document::parse(
+                include_bytes!("../../pdf-core/tests/fixtures/navigation.pdf").to_vec(),
+                "",
+            )
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn queued_ui_jobs_do_not_keep_parked_documents_alive() {
+        let worker = Worker::new(&Context::default());
+        let (entered, started) = bounded(2);
+        let (release, blocked) = bounded::<()>(0);
+        for _ in 0..2 {
+            let entered = entered.clone();
+            let blocked = blocked.clone();
+            worker.pool.spawn_fifo(move || {
+                entered.send(()).unwrap();
+                let _ = blocked.recv();
+            });
+        }
+        for _ in 0..2 {
+            started.recv_timeout(Duration::from_secs(3)).unwrap();
+        }
+
+        let doc = document();
+        let weak = Arc::downgrade(&doc);
+        let token = Arc::new(());
+        let pos = Position { page: 0, byte: 0 };
+        worker.text(1, 0, doc.clone());
+        worker.outline(1, doc.clone());
+        worker.copy(1, doc.clone(), pos, pos);
+        worker.search(1, doc.clone(), "sample".into(), 1, Arc::downgrade(&token));
+        drop(doc);
+        let retained = weak.strong_count();
+        drop(release);
+        assert_eq!(retained, 0, "queued jobs must not pin a parked PDF");
+    }
+
+    #[test]
+    fn a_live_document_still_delivers_text_and_outline() {
+        let worker = Worker::new(&Context::default());
+        let doc = document();
+        worker.text(7, 0, doc.clone());
+        worker.outline(7, doc.clone());
+        let replies: Vec<_> = (0..2)
+            .map(|_| worker.rx.recv_timeout(Duration::from_secs(3)).unwrap())
+            .collect();
+        assert!(replies.iter().any(|r| matches!(r, Reply::Text(7, 0, _))));
+        assert!(replies.iter().any(|r| matches!(r, Reply::Outline(7, _))));
     }
 }
