@@ -1,0 +1,78 @@
+name: Publish verified PDFast v0.3.1
+on:
+  push:
+    branches: [publish/v0.3.1-once]
+    paths: [.github/workflows/publish-v031-once.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: pdfast-publish-v031
+jobs:
+  publish:
+    if: github.repository == 'onlypasha/PDFast' && github.ref == 'refs/heads/publish/v0.3.1-once'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 40daff86e6c2d3916d39cb15944c1b75b1dac8d8
+          persist-credentials: false
+      - name: Verify build and signed package before publication
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $repo = 'onlypasha/PDFast'
+          $commit = '40daff86e6c2d3916d39cb15944c1b75b1dac8d8'
+          $zip = Join-Path $env:RUNNER_TEMP 'minisign.zip'
+          $tool = Join-Path $env:RUNNER_TEMP 'minisign'
+          $stage = Join-Path $env:RUNNER_TEMP 'release-stage'
+          $verify = './tools/release/Verify-Pdfast.ps1'
+          $pin = 'RWRHDwXUksEosrOhelZXGNzLcLOnzmHke5D5zVxd1u9QwGnmRLNvPL3t'
+          if ((git rev-parse HEAD) -cne $commit) { throw 'Wrong candidate commit.' }
+          if ((Get-Content -Raw 'crates/pdf-app/src/app/update/release.pub').Trim() -cne $pin) { throw 'Wrong pinned key.' }
+          $build = gh api "repos/$repo/actions/runs/50050116727" | ConvertFrom-Json
+          if ($build.head_sha -cne $commit -or $build.conclusion -ne 'success') { throw 'Expected successful Windows candidate build.' }
+          gh run download 50050116727 --repo $repo --name pdfast-unsigned-windows-x86_64 --dir $stage
+          Invoke-WebRequest 'https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-win64.zip' -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne 'c96dba875b7b8ad9c0e5f1341182ee1854f03f8b0315dfd7faa39a9770297bf9') { throw 'Minisign download hash failed.' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $tool
+          $mini = Join-Path $tool 'minisign-win64/x86_64/minisign.exe'
+          $binary = Join-Path $stage 'pdfast-windows-x86_64.exe'
+          $manifest = Join-Path $stage 'pdfast-update.txt'
+          $signature = Join-Path $stage 'pdfast-update.txt.minisig'
+          [IO.File]::WriteAllBytes($manifest, [Convert]::FromBase64String('UERGYXN0IHYwLjMuMQp3aW5kb3dzLXg4Nl82NApwZGZhc3Qtd2luZG93cy14ODZfNjQuZXhlCjE3NTY3MjMyCmUxNTZhMmFiZDgyMTRmMWMzYTYzNzhmYmJkMTMzYTVkYzQyMWVlYzJlOGNiOTkwYjU2NWI4MDI5MjM2MTQ0NDUK'))
+          [IO.File]::WriteAllBytes($signature, [Convert]::FromBase64String('dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIG1pbmlzaWduIHNlY3JldCBrZXkNClJVUkhEd1hVa3NFb3NnSkR3Zjl2clNrZW9rcHZRZWZxSSt1Ym9md1Z1WS9MdWY5cFNwMVVyVHdCVEVDaEVDQmgySmxiS2p5ZnAxQStZZy8raTZPdmhkK3MzeThzSlN5cmdBMD0NCnRydXN0ZWQgY29tbWVudDogdGltZXN0YW1wOjE3OTc1MTgyNDMJZmlsZTpwZGZhc3QtdXBkYXRlLnR4dAloYXNoZWQNCitQWlV0a1FOa1dxNWpQS3B4Q1FvMU9zL2k5a1JtQlJhajZESEZvZjZsdXVpWUhDUS80YUVQYXhxNXVrREttaTc3TmVtR2xySzJPalJLNGVrdjVweEJRPT0NCg=='))
+          $hdr = [Convert]::FromBase64String((Get-Content -LiteralPath $signature)[1])
+          if ([Text.Encoding]::ASCII.GetString($hdr,0,2) -cne 'ED') { throw 'Unacceptable legacy signature.' }
+          & $verify -Directory $stage -Version '0.3.1' -PublicKey $pin -Minisign $mini
+          $notes = Join-Path $env:RUNNER_TEMP 'pdfast-v031-notes.md'
+          @'
+          PDFast v0.3.1 for Windows x64.
+
+          - Releases parked PDF workers before queued text, search, copy, and outline work runs.
+          - Preserves the existing document sandbox and renderer. No sub-10 MB RAM claim.
+          - The updater verifies a Minisign-signed manifest; this is not a Windows Authenticode signature.
+
+          **Migrating from v0.2.2 or the v0.3.0 preview:** Install this update manually after verifying the three release assets. Obtain the full public key from a trusted publisher channel independent of this GitHub release. Follow the [verification and migration guide](https://github.com/onlypasha/PDFast/blob/v0.3.1/docs/SIGNED_UPDATES.md#migrasi-satu-kali-dari-v022).
+          '@ | Set-Content -Encoding utf8 $notes
+          $releases = @(gh api "repos/$repo/releases?per_page=100" --paginate --jq '.[].tag_name')
+          if ($releases -contains 'v0.3.1') { throw 'Release or draft already exists; will not overwrite it.' }
+          gh release create v0.3.1 $binary $manifest $signature --repo $repo --target $commit --title 'PDFast v0.3.1' --draft --notes-file $notes
+          $draft = gh release view v0.3.1 --repo $repo --json isDraft,tagName,targetCommitish,assets | ConvertFrom-Json
+          $names = @($draft.assets | ForEach-Object -MemberName name | Sort-Object) -join ';'
+          if (!$draft.isDraft -or $draft.tagName -cne 'v0.3.1' -or $draft.targetCommitish -cne $commit -or $names -cne 'pdfast-update.txt;pdfast-update.txt.minisig;pdfast-windows-x86_64.exe') { throw 'Draft metadata mismatch.' }
+          $downloaded = Join-Path $env:RUNNER_TEMP 'draft-download'
+          gh release download v0.3.1 --repo $repo --pattern '*' --dir $downloaded
+          & $verify -Directory $downloaded -Version '0.3.1' -PublicKey $pin -Minisign $mini
+          gh release edit v0.3.1 --repo $repo --draft=false --latest
+          $tag = gh api "repos/$repo/commits/v0.3.1" --jq '.sha'
+          if ($tag -cne $commit) { throw 'Published tag does not resolve to the candidate.' }
+          $live = gh api "repos/$repo/releases/latest" | ConvertFrom-Json
+          $exe = @($live.assets | Where-Object name -ceq 'pdfast-windows-x86_64.exe')
+          if ($live.tag_name -cne 'v0.3.1' -or $live.draft -or $live.prerelease -or $live.assets.Count -ne 3 -or $exe.Count -ne 1 -or $exe[0].digest -cne 'sha256:e156a2abd8214f1c3a6378fbbd133a5dc421eec2e8cb990b565b802923614445') { throw 'Published release metadata mismatch.' }
+          Write-Output $live.html_url
