@@ -30,7 +30,7 @@ function Get-PdfChoice {
     $user = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf\UserChoice'
     $choice = Get-ItemPropertyValue $user ProgId -ErrorAction SilentlyContinue
     $extension = Get-Item 'HKCU:\Software\Classes\.pdf' -ErrorAction SilentlyContinue
-    "$choice|$($extension?.GetValue(''))"
+    "$choice|$(${extension}?.GetValue(''))"
 }
 function Invoke-Setup([string]$File) {
     $proc = Start-Process -FilePath $File -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
