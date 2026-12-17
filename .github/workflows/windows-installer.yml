@@ -1,0 +1,37 @@
+name: Windows installer
+on:
+  push:
+    paths:
+      - tools/release/windows/**
+      - .github/workflows/windows-installer.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install pinned NSIS compiler on the build runner
+        run: |
+          $setup = "$env:RUNNER_TEMP\nsis-3.11-setup.exe"
+          $sha = '38D49F8FE09B1C332B01D0940E57B7258F4447733643273A01C59959AD9D3B0A'
+          foreach ($mirror in 'downloads','netix','pilotfiber','phoenixnap') {
+            try {
+              Invoke-WebRequest "https://$mirror.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11-setup.exe" -OutFile $setup -TimeoutSec 35
+              if ((Get-FileHash $setup).Hash -eq $sha) { break }
+            } catch { Write-Warning "NSIS mirror $mirror unavailable" }
+          }
+          if ((Get-FileHash $setup).Hash -ne $sha) { throw 'Untrusted NSIS installer' }
+          $proc = Start-Process $setup -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
+          if ($proc.ExitCode) { throw 'NSIS setup failed' }
+      - name: Verify public signed payload and compile setup
+        run: ./tools/release/windows/Build-Setup.ps1 -Directory "$env:RUNNER_TEMP\package"
