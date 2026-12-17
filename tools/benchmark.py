@@ -43,6 +43,15 @@ def monitor(process, samples, phase):
     handles = {}
     next_pid = 1
     peak = 0
+    def read(handle):
+        if not get_info(handle, ct.byref(counters), counters.cb):
+            if kernel.WaitForSingleObject(handle, 0) == 0:
+                return None  # Exited between enumeration and the sample.
+            raise ct.WinError(ct.get_last_error())
+        if not 0 < counters.private_ws <= counters.ws or counters.private_commit == 0:
+            raise RuntimeError("Windows EX2 did not return valid private memory counters")
+        return counters.private_ws, counters.ws, counters.private_commit
+
     try:
         while process.poll() is None:
             # Each PID is emitted before the parent sends the opening request.
@@ -57,18 +66,24 @@ def monitor(process, samples, phase):
                     handle = kernel.OpenProcess(0x100410, False, pid)
                     if handle:
                         handles[pid] = handle
-            if get_info(int(process._handle), ct.byref(counters), counters.cb):
-                parent = counters.private_ws
-                total, commit = counters.ws, counters.private_commit
-                worker = 0
-                for handle in handles.values():
-                    if get_info(handle, ct.byref(counters), counters.cb):
-                        worker += counters.private_ws
-                        total += counters.ws
-                        commit += counters.private_commit
-                peak = max(peak, total)
-                samples.append((phase[0], time.perf_counter() - start, parent + worker,
-                                total, commit, peak, parent, worker, len(handles)))
+                    elif ct.get_last_error() != 87:  # PID can retire before the sample.
+                        raise ct.WinError(ct.get_last_error())
+            stat = read(int(process._handle))
+            if stat is None:
+                break
+            parent, total, commit = stat
+            worker = live = 0
+            for handle in handles.values():
+                stat = read(handle)
+                if stat is not None:
+                    private, ws, charged = stat
+                    worker += private
+                    total += ws
+                    commit += charged
+                    live += 1
+            peak = max(peak, total)
+            samples.append((phase[0], time.perf_counter() - start, parent + worker,
+                            total, commit, peak, parent, worker, live))
             time.sleep(.025)
     finally:
         for handle in handles.values():
@@ -110,7 +125,13 @@ def run(args, backend, iteration):
 def measure(cmd, env, phase, samples, name, args):
     frames = {}
     with subprocess.Popen(cmd, env=env, text=True, stdout=subprocess.PIPE, encoding='utf-8') as proc:
-        thread = threading.Thread(target=monitor, args=(proc, samples, phase))
+        sampling_errors = []
+        def collect():
+            try:
+                monitor(proc, samples, phase)
+            except (OSError, RuntimeError) as error:
+                sampling_errors.append(error)
+        thread = threading.Thread(target=collect)
         thread.start()
         lines = []
         for line in proc.stdout:
@@ -128,6 +149,8 @@ def measure(cmd, env, phase, samples, name, args):
                 print(line.strip(), flush=True)
         thread.join()
         code = proc.wait()
+        if sampling_errors:
+            raise RuntimeError("Incomplete process-tree memory samples") from sampling_errors[0]
     folder = TARGET / 'benchmarks'
     folder.mkdir(parents=True, exist_ok=True)
     (folder / (name+'.csv')).write_text(''.join(lines), encoding='utf-8')
