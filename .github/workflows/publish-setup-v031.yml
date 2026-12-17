@@ -1,0 +1,105 @@
+name: Publish tested v0.3.1 installer
+on:
+  push:
+    branches: [codex/windows-installer-v031]
+    paths: [.github/workflows/publish-setup-v031.yml]
+
+permissions:
+  actions: read
+  contents: write
+concurrency: pdfast-setup-v031
+jobs:
+  publish:
+    if: github.repository == 'onlypasha/PDFast' && github.ref == 'refs/heads/codex/windows-installer-v031'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      TESTED: f3a836512d2c166a03c0b5ee9f564a66548fef24
+      BUILD_RUN: '50095414642'
+      SETUP_HASH: 10dcbb64f2406332508819a5b6f56cf34c92674f2e7dc4239679ce205d2e17ac
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.TESTED }}
+          persist-credentials: false
+      - name: Check run provenance and the unchanged stable release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $repo = 'onlypasha/PDFast'
+          if ((git rev-parse HEAD) -cne $env:TESTED) { throw 'Wrong source commit' }
+          $run = gh api "repos/$repo/actions/runs/$env:BUILD_RUN" | ConvertFrom-Json
+          if ($run.head_sha -cne $env:TESTED -or $run.conclusion -ne 'success' -or $run.event -ne 'push' -or
+              $run.head_branch -cne 'codex/windows-installer-v031' -or $run.path -cne '.github/workflows/windows-installer.yml') {
+            throw 'Not the approved Windows installer run'
+          }
+          $ci = gh api "repos/$repo/actions/runs/50093869760" | ConvertFrom-Json
+          if ($ci.head_sha -cne 'e73ab3429fd7a77f02ae3cf3e301a7c4ce25f4b6' -or $ci.conclusion -ne 'success') {
+            throw 'Missing successful updater regression run'
+          }
+          gh run download $env:BUILD_RUN --repo $repo --name pdfast-setup-tested --dir "$env:RUNNER_TEMP\tested"
+          $installer = 'PDFast-0.3.1-Windows-x64-Setup.exe'
+          $checksum = "$installer.sha256"
+          $matchesFound = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP\tested" -Recurse -File -Filter $installer)
+          if ($matchesFound.Count -ne 1) { throw 'Expected exactly one tested installer' }
+          $dist = $matchesFound[0].DirectoryName
+          if ((Get-FileHash "$dist\$installer").Hash -ine $env:SETUP_HASH -or
+              [IO.File]::ReadAllText("$dist\$checksum") -cne "$env:SETUP_HASH  $installer`r`n") {
+            throw 'Unexpected installer or checksum'
+          }
+          $base = 'https://github.com/onlypasha/PDFast/releases/download/v0.3.1'
+          function Assert-Release($live) {
+            if ($live.id -ne 486520943 -or $live.tag_name -cne 'v0.3.1' -or $live.draft -or $live.prerelease) {
+              throw 'Stable release changed'
+            }
+            if ((gh api "repos/$repo/git/ref/tags/v0.3.1" --jq '.object.sha') -cne '40daff86e6c2d3916d39cb15944c1b75b1dac8d8') {
+              throw 'Tag changed'
+            }
+            $assets = @{
+              'pdfast-windows-x86_64.exe' = @(896259630,17567232,'e156a2abd8214f1c3a6378fbbd133a5dc421eec2e8cb990b565b802923614445')
+              'pdfast-update.txt' = @(896259627,129,'1998946192ce9338ad6f83e0224d3a56adbdc3b15c910013c308dc0356df423d')
+              'pdfast-update.txt.minisig' = @(896259628,316,'53fb80680e18b2cbfd427fef7b6ce854cdaa5fe18e3bb7d5ade11c6003a0dedd')
+            }
+            foreach ($name in $assets.Keys) {
+              $a = @($live.assets | Where-Object name -ceq $name)
+              $id,$size,$digest = $assets[$name]
+              if ($a.Count -ne 1 -or $a[0].state -cne 'uploaded' -or $a[0].id -ne $id -or
+                  $a[0].size -ne $size -or $a[0].digest -cne "sha256:$digest" -or
+                  $a[0].browser_download_url -cne "$base/$name") { throw "Original asset changed: $name" }
+            }
+            if ($live.assets.name -contains 'pdfast.exe') { throw 'Legacy updater conflict' }
+          }
+          $live = gh api "repos/$repo/releases/latest" | ConvertFrom-Json
+          if ($live.immutable -ne $false -or $live.assets.Count -ne 3) { throw 'Release is immutable or changed' }
+          Assert-Release $live
+          & ./tools/release/windows/Get-Payload.ps1 -Directory "$env:RUNNER_TEMP\before"
+          if ((Get-AuthenticodeSignature -FilePath "$dist\$installer").Status -ne 'NotSigned') {
+            throw 'Unexpected Authenticode status'
+          }
+          Write-Output 'Installer Authenticode status: NotSigned'
+          gh release upload v0.3.1 "$dist\$checksum" "$dist\$installer" --repo $repo
+          for ($attempt = 0; $attempt -lt 10; $attempt++) {
+            $after = gh api "repos/$repo/releases/latest" | ConvertFrom-Json
+            if ($after.assets.Count -eq 5) { break }
+            Start-Sleep -Seconds 3
+          }
+          Assert-Release $after
+          if ($after.assets.Count -ne 5) { throw 'Expected the original three assets plus the setup pair' }
+          $public = (New-Item -ItemType Directory "$env:RUNNER_TEMP\public-check").FullName
+          foreach ($name in $installer,$checksum) {
+            $a = @($after.assets | Where-Object name -ceq $name)
+            if ($a.Count -ne 1 -or $a[0].state -ne 'uploaded' -or $a[0].browser_download_url -cne "$base/$name") {
+              throw "Missing release asset $name"
+            }
+            Invoke-WebRequest "$base/$name" -OutFile "$public\$name" -MaximumRetryCount 3
+            $hash = (Get-FileHash "$public\$name").Hash.ToLowerInvariant()
+            if ($a[0].digest -cne "sha256:$hash" -or (Get-FileHash "$dist\$name").Hash -ine $hash) {
+              throw "Public asset mismatch: $name"
+            }
+            Write-Output "$base/$name SHA-256 $hash"
+          }
+          & ./tools/release/windows/Get-Payload.ps1 -Directory "$public\payload"
+          Write-Output 'Verified public setup and checksum. Stable tag and three signed update assets unchanged.'
