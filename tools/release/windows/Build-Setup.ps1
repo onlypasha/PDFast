@@ -9,7 +9,7 @@ $root = (New-Item -ItemType Directory -Path $Directory).FullName
 $payload = "$root\payload"
 & "$PSScriptRoot\Get-Payload.ps1" -Directory $payload
 $version = & $MakeNSIS /VERSION
-if ($LASTEXITCODE -or $version -notmatch '^v3\.11(\D|$)') { throw "Expected NSIS 3.11, found $version" }
+if ($LASTEXITCODE -or $version -notmatch '^v3\.13(\D|$)') { throw "Expected NSIS 3.13, found $version" }
 $out = (New-Item -ItemType Directory -Path "$root\dist").FullName
 $name = 'PDFast-0.3.1-Windows-x64-Setup.exe'
 & $MakeNSIS /WX "/DPAYLOAD=$payload\pdfast-windows-x86_64.exe" "/DOUTPUT=$out\$name" "$PSScriptRoot\PDFast.nsi"
