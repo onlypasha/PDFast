@@ -1,6 +1,6 @@
 # Pembaruan bertanda tangan untuk Windows x64
 
-**Status prarilis v0.3.0.** Belum ada kunci produksi atau rilis bertanda tangan. Build tanpa kunci tidak menjalankan updater. Prarilis ini hanya untuk pengujian dan tidak menyediakan manifest pembaruan. Penggunanya juga perlu mengikuti migrasi manual ketika paket bertanda tangan tersedia. Pembuatan dan penandatanganan kunci dilakukan terpisah dari CI.
+**Transisi dari prarilis v0.3.0.** Prarilis tersebut tidak memuat kunci produksi atau manifest. Penggunanya harus bermigrasi secara manual saat paket bertanda tangan tersedia. CI boleh menyiapkan executable tanpa tanda tangan; kunci rahasia dan penandatanganan tetap di perangkat offline penerbit.
 
 ## Migrasi satu kali dari v0.2.2
 
@@ -11,13 +11,13 @@ Setelah rilis pertama bertanda tangan tersedia, lakukan langkah berikut. Jika ku
 1. Tutup PDFast. Jika perlu menjalankan v0.2.2 sambil menunggu, tetapkan `$env:PDFAST_NO_UPDATE_CHECK='1'` di PowerShell lalu jalankan aplikasi dari sesi yang sama. Ini hanya menonaktifkan pemeriksaan otomatis.
 2. Dapatkan **seluruh baris kunci publik Ed25519** dari penerbit melalui saluran independen yang identitasnya sudah kamu kenal. Jangan mengandalkan kunci atau skrip yang hanya tersedia bersama unduhan di GitHub. Konfirmasi juga versi yang ingin dipasang. Gunakan [Minisign resmi](https://jedisct1.github.io/minisign/) yang diperoleh melalui jalur tepercaya.
 3. Unduh tiga aset ke folder kosong milikmu. Jangan menjalankan executable sebelum selesai memverifikasi.
-4. Dari folder itu, jalankan pemeriksaan berikut di PowerShell 7. Contoh ini memakai versi 0.2.4. Sesuaikan jika versi pertama yang ditandatangani berbeda.
+4. Dari folder itu, jalankan pemeriksaan berikut di PowerShell 7. Contoh ini memakai versi 0.3.1. Sesuaikan jika versi pertama yang ditandatangani berbeda.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $pin = (Read-Host 'Kunci publik dari saluran tepercaya').Trim()
 if ($pin -cnotmatch '\ARW[A-Za-z0-9+/]{54}\z') { throw 'Kunci tidak valid' }
-$v = '0.2.4'
+$v = '0.3.1'
 $exe = Get-Item -LiteralPath './pdfast-windows-x86_64.exe'
 if ($exe.Length -lt 70 -or $exe.Length -gt 64MB) { throw 'Ukuran tidak valid' }
 $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -58,11 +58,11 @@ $pin = (Read-Host 'Kunci publik terkonfirmasi').Trim()
 ./tools/release/Stage-Pdfast.ps1 -PublicKey $pin
 ```
 
-Transfer executable dari `target/staging/v0.2.4` ke direktori kosong pada mesin offline. Periksa versi, commit dan SHA-256 terhadap catatan build tepercaya. Jangan menjalankan binary pada mesin penandatangan. Pakai salinan terpisah dari skrip verifikasi yang sudah ditinjau. Jangan menjalankan skrip baru yang datang bersama kandidat rilis pada perangkat ini.
+Transfer executable dari `target/staging/v0.3.1` ke direktori kosong pada mesin offline. Periksa versi, commit dan SHA-256 terhadap catatan build tepercaya. Jangan menjalankan binary pada mesin penandatangan. Pakai salinan terpisah dari skrip verifikasi yang sudah ditinjau. Jangan menjalankan skrip baru yang datang bersama kandidat rilis pada perangkat ini.
 
 ```powershell
 $pin = (Get-Content -LiteralPath E:\PDFast\release.pub -Tail 1).Trim()
-$argsVerify = @{ Directory='D:\staging'; Version='0.2.4'; PublicKey=$pin }
+$argsVerify = @{ Directory='D:\staging'; Version='0.3.1'; PublicKey=$pin }
 ./Verify-Pdfast.ps1 @argsVerify -PrepareOffline
 Get-Content D:\staging\pdfast-update.txt
 # Periksa kelima baris termasuk ukuran dan hash sebelum melanjutkan.
@@ -79,7 +79,7 @@ Setelah verifikasi, pindahkan hanya tiga aset berikut ke mesin distribusi. Ulang
 | `pdfast-update.txt` | Lima baris ASCII dengan LF terakhir, tanpa BOM |
 | `pdfast-update.txt.minisig` | Tanda tangan Minisign Ed25519 prehashed, hingga 1024 byte |
 
-Urutan baris manifest adalah `PDFast vMAJOR.MINOR.PATCH`, `windows-x86_64`, nama aset .exe, panjang desimal dalam byte dan SHA-256 heksadesimal huruf kecil. Jangan mengedit atau mengonversi akhir baris. Jika executable berubah, buat dan tandatangani ulang manifest di folder baru. Jangan tambahkan alias aset `pdfast.exe`. Pastikan digest GitHub cocok, semua aset lengkap dan tag sesuai versi sebelum menandai rilis stabil. Skrip tidak melakukan publikasi.
+Urutan baris manifest adalah `PDFast vMAJOR.MINOR.PATCH`, `windows-x86_64`, nama aset .exe, panjang desimal dalam byte dan SHA-256 heksadesimal huruf kecil. Jangan mengedit atau mengonversi akhir baris. Jika executable berubah, buat dan tandatangani ulang manifest di folder baru. Jangan tambahkan alias aset `pdfast.exe`. Pastikan digest GitHub cocok, semua aset lengkap dan tag sesuai versi sebelum menandai rilis stabil. Skrip tidak melakukan publikasi. CI Windows pada branch `release/...` menjalankan staging yang sama dan menyediakan artefak kandidat yang belum ditandatangani, beserta commit, ukuran, dan SHA-256 pada ringkasan run. Jangan publikasikan artefak CI secara langsung; verifikasi dan tandatangani manifest secara offline terlebih dahulu.
 
 ## Rotasi dan batas jaminan
 

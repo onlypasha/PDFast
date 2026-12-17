@@ -48,6 +48,31 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $dest
           ./tools/release/Test-PdfastVerification.ps1 -Minisign "$dest/minisign-win64/x86_64/minisign.exe"
       - run: cargo +stable build --release --locked --bin pdfast
+        if: runner.os != 'Windows' || github.event_name != 'push' || startsWith(github.ref, 'refs/heads/release/') == false
+      - name: Stage unsigned Windows executable for offline signing
+        if: runner.os == 'Windows' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+        shell: pwsh
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'Cannot install Windows x64 build target.' }
+          $pin = (Get-Content -Raw -LiteralPath 'crates/pdf-app/src/app/update/release.pub').Trim()
+          ./tools/release/Stage-Pdfast.ps1 -PublicKey $pin
+          $files = @(Get-ChildItem -Path 'target/staging/v*/pdfast-windows-x86_64.exe' -File)
+          if ($files.Count -ne 1) { throw 'Expected exactly one staged Windows executable.' }
+          $file = $files[0]
+          if ($file.Length -lt 70 -or $file.Length -gt 64MB) { throw 'Invalid release asset length.' }
+          $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "Commit: ${env:GITHUB_SHA}`nAsset: $($file.Name)`nBytes: $($file.Length)`nSHA-256: $hash" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+      - name: Upload unsigned Windows staging artifact
+        if: runner.os == 'Windows' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pdfast-unsigned-windows-x86_64
+          path: target/staging/v*/pdfast-windows-x86_64.exe
+          if-no-files-found: error
+          retention-days: 7
 
   audit:
     runs-on: ubuntu-24.04
