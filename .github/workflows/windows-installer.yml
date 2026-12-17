@@ -24,14 +24,54 @@ jobs:
         run: |
           $setup = "$env:RUNNER_TEMP\nsis-3.11-setup.exe"
           $sha = '38D49F8FE09B1C332B01D0940E57B7258F4447733643273A01C59959AD9D3B0A'
-          foreach ($mirror in 'downloads','netix','pilotfiber','phoenixnap') {
+          foreach ($mirror in 'netix.dl','pilotfiber.dl','phoenixnap.dl','altushost-swe.dl','downloads') {
             try {
               Invoke-WebRequest "https://$mirror.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11-setup.exe" -OutFile $setup -TimeoutSec 35
               if ((Get-FileHash $setup).Hash -eq $sha) { break }
-            } catch { Write-Warning "NSIS mirror $mirror unavailable" }
+            } catch { Write-Warning "NSIS mirror $mirror unavailable: $_" }
           }
           if ((Get-FileHash $setup).Hash -ne $sha) { throw 'Untrusted NSIS installer' }
           $proc = Start-Process $setup -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
           if ($proc.ExitCode) { throw 'NSIS setup failed' }
       - name: Verify public signed payload and compile setup
         run: ./tools/release/windows/Build-Setup.ps1 -Directory "$env:RUNNER_TEMP\package"
+      - name: Install, open a PDF, reinstall and uninstall as a standard user
+        run: |
+          $work = (New-Item -ItemType Directory -Path "$env:PUBLIC\PDFastTest").FullName
+          Copy-Item "$env:RUNNER_TEMP\package\dist\*.exe" $work
+          Copy-Item ./crates/pdf-core/tests/fixtures/navigation.pdf $work
+          Copy-Item ./tools/release/windows/Test-Setup.ps1 $work
+          $user = 'PDFastTester'
+          $password = ConvertTo-SecureString (([guid]::NewGuid().ToString('N')) + 'aA7!') -AsPlainText -Force
+          $account = New-LocalUser -Name $user -Password $password
+          try {
+            $users = Get-LocalGroup -SID 'S-1-5-32-545'
+            if (!(Get-LocalGroupMember $users | Where-Object SID -eq $account.SID)) {
+              Add-LocalGroupMember -Group $users -Member $account
+            }
+            Start-Service seclogon
+            $cred = [pscredential]::new("$env:COMPUTERNAME\$user", $password)
+            $opts = @{
+              FilePath = "$PSHOME\pwsh.exe"
+              WorkingDirectory = $work
+              Credential = $cred
+              LoadUserProfile = $true
+              WindowStyle = 'Hidden'
+              ArgumentList = '-NonInteractive -NoProfile -File Test-Setup.ps1'
+              RedirectStandardOutput = "$work\out.log"
+              RedirectStandardError = "$work\err.log"
+            }
+            $proc = Start-Process @opts -Wait -PassThru
+            Get-Content "$work\out.log","$work\err.log"
+            if ($proc.ExitCode -ne 0 -or !(Select-String -Path "$work\out.log" -SimpleMatch 'PASS: uninstall removed')) {
+              throw "Standard user test failed: $($proc.ExitCode)"
+            }
+          } finally {
+            Remove-LocalUser -SID $account.SID
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pdfast-setup-tested
+          path: ${{ runner.temp }}/package/dist/*
+          if-no-files-found: error
+          retention-days: 7
