@@ -1,97 +1,155 @@
 # PDFast
 
-Pembaca PDF desktop dengan antarmuka berbahasa Inggris. Dokumen dibaca secara lokal dan tetap dapat dibuka tanpa koneksi internet. PDFast menggunakan Rust, egui, eframe, wgpu, Hayro, dan rstar. Tidak ada WebView, mesin JavaScript, akun, atau telemetri aplikasi.
+[Bahasa Indonesia](#bahasa-indonesia) · [English](#english) · [Pintasan / Shortcuts](#pintasan-shortcuts) · [Build](#build)
 
-**[Prarilis v0.3.0 untuk pengujian Windows x64](https://github.com/onlypasha/PDFast/releases/tag/v0.3.0).** Build ini belum ditandatangani dengan Minisign dan updater dinonaktifkan. SHA-256 membantu memeriksa integritas unduhan tanpa membuktikan identitas penerbit. Untuk penggunaan harian, tunggu paket bertanda tangan. Linux dan macOS masih eksperimental.
+## Bahasa Indonesia
 
-**Keamanan dokumen.** Proses PDF terpisah memiliki batas sumber daya. Pada Windows v0.3.0, setiap worker berjalan di AppContainer tanpa kapabilitas tambahan. Unix dan rilis publik v0.2.2 belum memiliki perlindungan ini. Build pengembangan ini belum memiliki kunci publik produksi sehingga updater dinonaktifkan. Baca [batas perlindungan dan cara melapor](SECURITY.md).
+**Baca hingga delapan PDF secara offline dalam satu jendela.** Buka laporan dan lampirannya di tab terpisah. Perbesar tabel di lampiran. Saat Anda kembali ke laporan, posisi baca dan tingkat zoom tetap sama.
 
-**Hasil lokal v0.3.0.** Pada [uji Windows](docs/PERFORMANCE_030.md), 108 dari 109 PDF publik berhasil merender halaman sampel. Satu scan melebihi batas piksel. Pada delapan tab sintetis, puncak RAM privat gabungan mencapai 43,12 MB untuk teks dan 59,50 MB untuk scan. RFC 9000 mencapai 46,89 MB. Jendela di sesi Remote Display belum mencapai 60 FPS. Pengujian cetak hanya mencakup rasterisasi.
+PDFast adalah pembaca PDF desktop untuk Windows x64 dengan antarmuka berbahasa Inggris. PDFast memproses dokumen di komputer Anda tanpa memerlukan akun.
 
-## Unduh dan perbarui di Windows x64
+**[Unduh PDFast v0.3.1 untuk Windows x64](https://github.com/onlypasha/PDFast/releases/tag/v0.3.1)** · [Panduan verifikasi dan migrasi](docs/SIGNED_UPDATES.md)
 
-[Rilis stabil](https://github.com/onlypasha/PDFast/releases/latest) terakhir saat dokumen ini ditulis adalah v0.2.2. Versi itu belum memverifikasi tanda tangan. **Pengguna v0.2.2 dan prarilis v0.3.0 perlu migrasi manual** setelah rilis bertanda tangan tersedia. Ikuti [panduan verifikasi dan migrasi](docs/SIGNED_UPDATES.md) sebelum menjalankan unduhan. Jangan gunakan tombol update versi lama untuk transisi ini.
+### Sebelum menjalankan PDFast
 
-Pada build v0.3.0 yang dikompilasi dengan kunci publik tepercaya, PDFast memeriksa GitHub saat startup dan setiap 24 jam. Permintaan HTTPS tidak menyertakan path, riwayat atau isi PDF. Aplikasi memeriksa manifest dan tanda tangan Minisign sebelum menawarkan versi baru. Pilih **Update & Restart** untuk mengunduh executable atau **Later** untuk menunda. Versi lama dicadangkan di folder `PDFast-backup-v…` sebelum penggantian.
+1. Unduh `pdfast-windows-x86_64.exe`, `pdfast-update.txt`, dan `pdfast-update.txt.minisig` ke satu folder kosong.
+2. Konfirmasikan versi dan kunci publik Ed25519 lengkap melalui saluran tepercaya milik penerbit di luar GitHub.
+3. Ikuti [langkah verifikasi di PowerShell 7](docs/SIGNED_UPDATES.md#migrasi-satu-kali-dari-v022). Pastikan tanda tangan Minisign pada manifest valid serta ukuran dan SHA-256 EXE cocok. Tunggu pesan `Terverifikasi PDFast 0.3.1` sebelum menjalankan EXE.
 
-`PDFAST_NO_UPDATE_CHECK=1` menonaktifkan pemeriksaan otomatis. **File → Check for Updates** tersedia hanya pada build yang memiliki kunci tepercaya. Kunci publik ditanam saat kompilasi. Salinan file kunci di samping aplikasi tidak mengaktifkan updater.
+**Pengguna v0.2.2 dan prarilis v0.3.0 perlu bermigrasi secara manual satu kali.** Tutup PDFast sebelum mengganti EXE. Hindari tombol pembaruan versi lama. Cadangkan EXE lama dan gunakan profil yang sama agar posisi baca tetap tersimpan.
 
-## Menjalankan
+### Membaca dan mencetak
 
-Gunakan Rust stable beserta linker platform. Untuk Windows gunakan toolchain MSVC dan Visual Studio Build Tools dengan komponen Desktop development with C++ serta Windows SDK. Konfigurasi build memilih DirectX 12 di Windows, Metal di macOS, dan Vulkan atau OpenGL ES di Linux.
+Seret beberapa PDF ke jendela atau pilih **File → Open PDF…**. Tekan `F4` untuk melihat gambar mini di **Pages** atau memilih bab di **Contents**. Gunakan `Ctrl+F` untuk mencari frasa, termasuk yang terpisah oleh pergantian baris pada halaman yang sama. Untuk mencari teks pada PDF yang hanya berisi gambar, jalankan OCR di aplikasi lain terlebih dahulu.
+
+Setiap tab memiliki pengaturan zoom, rotasi, dan filter sendiri. Saat mencetak di Windows, PDFast mengikuti rotasi tab dan memakai warna asli dokumen. Filter **Sepia** dan **Dark** serta sorotan pencarian hanya muncul di layar.
+
+Pilih salah satu dari 10 dokumen terakhir di **File → Recent Files** untuk melanjutkan bacaan. Secara bawaan, PDFast menyimpan riwayat dan posisi baca di `%LOCALAPPDATA%\PDFast\history.tsv` pada Windows. Pilih **Clear Recent Files** di menu tersebut untuk menghapus keduanya. PDFast tidak menyimpan kata sandi dokumen ke disk.
+
+### Privasi dan pembaruan
+
+PDFast tidak mengirim telemetri aplikasi. Di Windows, proses terpisah dalam AppContainer menangani pembacaan dan perenderan PDF. Proses utama tetap memiliki izin pengguna. Baca [batas perlindungan dan cara melaporkan kerentanan](SECURITY.md).
+
+Di Windows x64, PDFast dengan kunci publik tertanam memeriksa GitHub saat aplikasi dibuka dan setiap 24 jam. Permintaan ini tidak menyertakan lokasi file, riwayat, atau isi PDF. PDFast memverifikasi tanda tangan manifest sebelum menawarkan **Update & Restart**. Atur `PDFAST_NO_UPDATE_CHECK=1` sebelum membuka aplikasi untuk menonaktifkan pemeriksaan otomatis. Anda tetap bisa memilih **File → Check for Updates**.
+
+### Hasil uji Windows v0.3.0
+
+Dalam [pengujian lokal](docs/PERFORMANCE_030.md), PDFast membuka 109 PDF publik dan merender seluruh halaman sampel pada 108 dokumen. Satu hasil pindai melampaui batas piksel. Uji delapan tab menggunakan dokumen sintetis. Puncak penggunaan memori privat gabungan mencapai **43,12 MB untuk teks** dan **59,50 MB untuk hasil pindai**. Pengujian melalui Remote Display belum membuktikan 60 FPS stabil. Uji cetak hanya mencakup rasterisasi.
+
+[Pintasan dan menu](#pintasan-shortcuts) · [Kompilasi dari kode sumber](#build) · [Kontribusi](CONTRIBUTING.md) · [Lisensi Apache 2.0](LICENSE)
+
+## English
+
+**Read up to eight PDFs offline in one window.** Open a report and its appendix in separate tabs. Zoom in on a table in the appendix, then switch back. The report keeps its own zoom level and reading position.
+
+PDFast is a desktop PDF reader for Windows x64 with an English interface. It processes documents on your computer without requiring an account.
+
+**[Download PDFast v0.3.1 for Windows x64](https://github.com/onlypasha/PDFast/releases/tag/v0.3.1)** · [Verification and migration guide in Indonesian](docs/SIGNED_UPDATES.md)
+
+### Before you run PDFast
+
+1. Download `pdfast-windows-x86_64.exe`, `pdfast-update.txt`, and `pdfast-update.txt.minisig` into an empty folder.
+2. Confirm the version and the full Ed25519 public key with the publisher through a trusted channel outside GitHub.
+3. Follow the [PowerShell 7 verification steps](docs/SIGNED_UPDATES.md#migrasi-satu-kali-dari-v022). Check the manifest’s Minisign signature and match the EXE’s size and SHA-256 hash against the manifest. Wait for `Terverifikasi PDFast 0.3.1` (verified) before running the EXE.
+
+**Upgrading from v0.2.2 or the v0.3.0 preview requires a one-time manual migration.** Close PDFast before replacing the EXE. Skip the old update button. Back up the old EXE and keep the same profile to preserve your reading positions.
+
+### Reading and printing
+
+Drop several PDFs into the window or choose **File → Open PDF…**. Press `F4` to browse thumbnails in **Pages** or jump to a chapter in **Contents**. Use `Ctrl+F` to find a phrase even when it spans two lines on the same page. Image-only scans need OCR in another application before you can search them.
+
+Each tab has its own zoom, rotation, and color filter. On Windows, PDFast prints in the document’s original colors and respects the tab’s rotation. **Sepia** and **Dark** filters and search highlights stay on screen.
+
+Choose **File → Recent Files** to pick up where you left off in any of your last 10 documents. On Windows, PDFast stores file history and reading positions in `%LOCALAPPDATA%\PDFast\history.tsv` by default. Choose **Clear Recent Files** in that menu to remove both. PDFast never saves document passwords to disk.
+
+### Privacy and updates
+
+PDFast sends no application telemetry. On Windows, a separate process parses and renders PDFs inside an AppContainer. The main process retains your user permissions. Read about [security limits and vulnerability reporting](SECURITY.md).
+
+On Windows x64, builds with an embedded public key check GitHub at startup and every 24 hours. These requests exclude file paths, reading history, and PDF contents. PDFast verifies the manifest signature before offering **Update & Restart**. Set `PDFAST_NO_UPDATE_CHECK=1` before launch to disable automatic checks. You can still use **File → Check for Updates**.
+
+### Windows test results for v0.3.0
+
+In a [local test](docs/PERFORMANCE_030.md), PDFast opened 109 public PDFs and rendered every sampled page in 108 of them. One scan exceeded the pixel limit. With eight tabs of synthetic documents, combined private memory peaked at **43.12 MB for text** and **59.50 MB for scans**. The Remote Display tests did not establish a steady 60 FPS. Print tests covered rasterization only.
+
+[Shortcuts and menus](#pintasan-shortcuts) · [Build from source](#build) · [Contributing](CONTRIBUTING.md) · [Apache License 2.0](LICENSE)
+
+## Pintasan (Shortcuts)
+
+| Bahasa Indonesia | English | Tombol atau menu / Keys or menu |
+| --- | --- | --- |
+| Buka PDF | Open PDFs | `Ctrl+O` |
+| Tutup tab | Close tab | `Ctrl+W` |
+| Tab berikutnya / sebelumnya | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Ubah urutan tab | Reorder tabs | Seret judul tab / Drag the tab title |
+| Cari teks | Find text | `Ctrl+F` |
+| Hasil berikutnya / sebelumnya | Next / previous match | `F3` / `Shift+F3` |
+| Salin teks yang dipilih | Copy selected text | `Ctrl+C` |
+| Tutup pencarian atau batalkan seleksi | Close search or clear selection | `Esc` |
+| Tampilkan atau sembunyikan panel samping | Toggle the sidebar | `F4` |
+| Halaman sebelumnya / berikutnya | Previous / next page | `Page Up` / `Page Down` |
+| Halaman pertama / terakhir | First / last page | `Home` / `End` |
+| Lompat ke halaman | Go to page | `Ctrl+G` → nomor / number → `Enter` |
+| Perbesar / perkecil | Zoom in / out | `Ctrl++` / `Ctrl+-` |
+| Ukuran aktual | Actual size | `Ctrl+0` |
+| Sesuaikan lebar atau halaman | Fit width or page | **View → Fit to width** / **Fit to page** |
+| Putar searah jarum jam | Rotate clockwise | `Ctrl+R` |
+| Filter halaman per tab | Page filter per tab | Ikon lingkaran setengah terisi / Half-filled circle → **Original**, **Sepia**, **Dark** |
+| Tema gelap | Dark theme | **View → Dark theme** |
+| Layar penuh | Toggle full screen | `F11` |
+| Cetak di Windows | Print on Windows | `Ctrl+P` |
+| Pilih pembaca bawaan Windows | Set the default Windows reader | **File → Set as default reader…** |
+
+Di macOS, gunakan `Command` untuk pintasan dokumen. On macOS, use `Command` for document shortcuts.
+
+## Build
+
+**ID** · Gunakan Rust stable dan linker untuk platform Anda. Di Windows, gunakan MSVC dan Visual Studio Build Tools dengan **Desktop development with C++** serta Windows SDK. Dukungan Linux dan macOS masih eksperimental.
+
+**EN** · Use stable Rust and a linker for your platform. On Windows, use MSVC and Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. Linux and macOS support is experimental.
 
 ```powershell
-cargo build --release --locked
-.\target\release\pdfast.exe
-.\target\release\pdfast.exe "C:\Documents\Example.pdf" "C:\Documents\Second.pdf"
+cargo build --release --locked --bin pdfast
+.\target\release\pdfast.exe "C:\Documents\Report.pdf" "C:\Documents\Appendix.pdf"
 ```
 
-Di Linux atau macOS, jalankan `./target/release/pdfast`. Untuk pengembangan gunakan `cargo run --locked -- path/to/file.pdf`. Buka satu atau beberapa file lewat **File → Open PDF**, tarik file dari pengelola berkas, atau berikan path lewat CLI. Masukkan kata sandi dokumen terkunci di tab yang sesuai. PDFast tidak menyimpan kata sandi ke disk.
+Linux / macOS · `./target/release/pdfast`
 
-## Kontrol
+**ID** · Gunakan `PDFAST_PROFILE_DIR` untuk memisahkan profil pengujian dari riwayat bacaan Anda.
 
-| Aksi | Kontrol |
-| --- | --- |
-| Cetak di Windows | Ctrl+P atau File → Print… |
-| Buka kembali PDF dari posisi terakhir | Recent Files di layar awal atau File → Recent Files |
-| Hapus riwayat beserta posisi tersimpan | File → Recent Files → Clear Recent Files |
-| Ubah urutan tab | Seret judul tab ke kiri atau kanan |
-| Layar penuh | F11, lalu F11 atau Esc untuk keluar |
-| Pilih pembaca PDF bawaan Windows | File → Set as default reader… lalu pilih PDFast untuk .pdf di Settings |
-| Cari teks di tab aktif | Ctrl+F atau ikon kaca pembesar |
-| Hasil berikutnya atau sebelumnya | Enter atau Shift+Enter di kolom pencarian, F3 atau Shift+F3 selama pencarian terbuka |
-| Pilih dan salin teks | Seret dari awal hingga akhir teks lalu Ctrl+C |
-| Tutup pencarian atau batalkan seleksi | Esc |
-| Tampilkan panel Pages dan Contents | F4 atau ikon sidebar di samping View |
-| Buka, tutup tab, pindah tab | Ctrl+O, Ctrl+W, Ctrl+Tab atau Ctrl+Shift+Tab |
-| Halaman sebelumnya atau berikutnya | Page Up atau Page Down |
-| Halaman pertama atau terakhir | Home atau End |
-| Lompat ke halaman | Ctrl+G, ketik nomor, lalu Enter |
-| Perbesar atau perkecil | Ctrl dan roda mouse, Ctrl++ atau Ctrl+− |
-| Ukuran aktual | Ctrl+0 atau klik persentase |
-| Sesuaikan lebar atau halaman | View → Fit to width atau Fit to page |
-| Putar searah jarum jam | Ctrl+R |
-| Filter halaman per tab | Ikon lingkaran setengah terisi → Original, Sepia, Dark |
-| Tema aplikasi | Ikon matahari atau bulan |
+**EN** · Set `PDFAST_PROFILE_DIR` to keep a test profile separate from your reading history.
 
-Pada macOS gunakan Command untuk pintasan dokumen. Setiap tab memiliki posisi baca, zoom, rotasi, dan filter sendiri.
+### Pemeriksaan lokal / Local checks
 
-Satu profil memakai satu jendela. Membuka PDF lain dari Explorer atau CLI menambahkan tab. Jika path yang sama sudah terbuka, PDFast mengaktifkan tab tersebut. Riwayat mencakup 10 dokumen terakhir yang berhasil dibuka, berikut halaman, posisi, zoom, dan rotasi. Tema serta mode zoom terakhir juga disimpan. Di Windows data ini berupa teks lokal di `%LOCALAPPDATA%\PDFast\history.tsv`. Gunakan `PDFAST_PROFILE_DIR` untuk profil terpisah.
-
-Dialog cetak Windows mendukung semua halaman atau satu rentang. PDFast mencetak warna asli mengikuti rotasi tab. Filter baca, seleksi, dan sorotan pencarian hanya muncul di layar. Lihat [fitur dan hasil pengukuran Fase 2.5](docs/PHASE25.md).
-
-Pencarian mengabaikan kapitalisasi dan merapatkan spasi termasuk pergantian baris dalam satu halaman. Hasil aktif berwarna oranye dan hasil lain kuning. Seleksi teks berwarna biru. Klik thumbnail di **Pages** atau entri bookmark di **Contents** untuk berpindah halaman. Panel bisa diubah lebarnya. PDF gambar tanpa teks memerlukan OCR di luar aplikasi.
-
-## Implementasi
-
-- `pdf-app` menangani jendela, delapan tab, pencarian, seleksi, pratinjau, dan cache GPU. Tab biasa melepas worker dan cache saat ditinggalkan. Tab berkata sandi dan tab yang sedang mencetak tetap aktif.
-- `pdf-core` membaca PDF dengan Hayro, membatasi pekerjaan render, mengekstrak teks dan menyiapkan data piksel. Worker mengirim data tampilan melalui pipe. Format penyimpanan mengikuti isi gambar.
-- `pdf-windows` menangani Job Object, integrasi jendela, pendaftaran pembaca dan pencetakan lewat Win32.
-
-Lihat [arsitektur aktual](docs/ARCHITECTURE.md), [PRD](docs/PRD.md) dan [pengujian batas sumber daya](docs/PHASE3.md).
-
-## Verifikasi
-
-Pada v0.2.2, PDFast mendekode scan JPEG yang memenuhi syarat langsung ke RGBA. Cache layar memilih format per tile berdasarkan warna asli. Tile abu-abu opak memakai R8, area seragam cukup digambar sebagai bidang warna, dan gambar berwarna tetap mempertahankan warna aslinya. Cetak tetap menggunakan raster penuh tanpa pengurangan warna.
-
-Lihat [pengukuran RAM dan performa v0.2.2](docs/PERFORMANCE_022.md) dan [pembanding v0.2.1](docs/PERFORMANCE_021.md) untuk hasil delapan tab, scroll, zoom dan simulasi cetak.
-
-Untuk perbandingan dengan Fase 1, lihat [kesiapan pemakaian harian](docs/DAILY_USE.md) untuk hasil pengujian PDF teks, JPEG, beberapa tab, serta siklus buka dan tutup.
-
-Untuk mengukur RAM dan waktu frame di Windows, lihat [panduan dan hasil benchmark](docs/BENCHMARK.md).
-Rincian penggunaan RAM grafis, UI, parser, renderer, dan worker tersedia di [profil memori per komponen](docs/MEMORY_PROFILE.md).
-Lihat [evaluasi wgpu dan DX12](docs/DX12_EVALUATION.md) untuk perbandingan batas descriptor, penggunaan ulang tekstur, dan RAM setelah tab ditutup.
-
-```powershell
-cargo fmt --all -- --check
+```sh
+cargo fmt --all --check
 cargo test --workspace --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```
 
-PDF sintetis di `crates/pdf-core/tests/fixtures` memakai password uji `reader` untuk RC4-128, AES-128, dan AES-256. Tes juga membandingkan hasil render sebagian dengan piksel halaman penuh, memeriksa rotasi, filter, batas input, konversi koordinat, dan cakupan tile.
+### Kode dan pengukuran / Code and benchmarks
 
-[CI](.github/workflows/ci.yml) memeriksa format, Clippy, tes dan build Windows serta Ubuntu. Audit dependensi dan tes render acak juga dijadwalkan setiap hari. Lihat [panduan kontribusi](CONTRIBUTING.md) untuk mengulang pemeriksaan lokal.
+| Crate | Bahasa Indonesia | English |
+| --- | --- | --- |
+| [`pdf-app`](crates/pdf-app) | Antarmuka egui, tab, pencarian, dan cache GPU | egui interface, tabs, search, and GPU cache |
+| [`pdf-core`](crates/pdf-core) | Pemrosesan PDF dengan Hayro, ekstraksi teks, dan perenderan | PDF parsing with Hayro, text extraction, and rendering |
+| [`pdf-windows`](crates/pdf-windows) | Isolasi proses dan pencetakan melalui Win32 | Process isolation and Win32 printing |
 
-## Lisensi
+[Arsitektur / Architecture](docs/ARCHITECTURE.md) · [Benchmark](docs/BENCHMARK.md) · [Profil memori / Memory profile](docs/MEMORY_PROFILE.md) · [DX12](docs/DX12_EVALUATION.md) · [CI](.github/workflows/ci.yml)
 
-Kode PDFast tersedia di bawah [Apache License 2.0](LICENSE). Dependensi dan font yang disertakan memiliki lisensi masing-masing. Lihat [catatan audit](docs/AUDIT_023.md).
+<details>
+<summary>Dokumentasi teknis lainnya / More technical documentation</summary>
+
+- [Spesifikasi produk / Product requirements](docs/PRD.md)
+- [Fitur desktop / Desktop features](docs/PHASE25.md)
+- [Batas sumber daya / Resource limits](docs/PHASE3.md)
+- [Uji penggunaan harian / Daily use tests](docs/DAILY_USE.md)
+- [Performa / Performance v0.2.2](docs/PERFORMANCE_022.md) · [v0.2.1](docs/PERFORMANCE_021.md)
+
+</details>
+
+## Lisensi (License)
+
+Kode PDFast menggunakan [Apache License 2.0](LICENSE). Dependensi dan font memiliki [lisensi masing-masing](docs/AUDIT_023.md).
+
+PDFast uses the [Apache License 2.0](LICENSE). Dependencies and bundled fonts retain [their own licenses](docs/AUDIT_023.md).
