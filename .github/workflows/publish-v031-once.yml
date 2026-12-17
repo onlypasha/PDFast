@@ -43,6 +43,9 @@ jobs:
           Expand-Archive -LiteralPath $zip -DestinationPath $tool
           $mini = Join-Path $tool 'minisign-win64/x86_64/minisign.exe'
           $binary = Join-Path $stage 'pdfast-windows-x86_64.exe'
+          $candidates = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Filter 'pdfast-windows-x86_64.exe')
+          if ($candidates.Count -ne 1) { throw 'Expected one Windows executable in verified artifact.' }
+          if ($candidates[0].FullName -ine $binary) { Move-Item -LiteralPath $candidates[0].FullName -Destination $binary }
           $manifest = Join-Path $stage 'pdfast-update.txt'
           $signature = Join-Path $stage 'pdfast-update.txt.minisig'
           [IO.File]::WriteAllBytes($manifest, [Convert]::FromBase64String('UERGYXN0IHYwLjMuMQp3aW5kb3dzLXg4Nl82NApwZGZhc3Qtd2luZG93cy14ODZfNjQuZXhlCjE3NTY3MjMyCmUxNTZhMmFiZDgyMTRmMWMzYTYzNzhmYmJkMTMzYTVkYzQyMWVlYzJlOGNiOTkwYjU2NWI4MDI5MjM2MTQ0NDUK'))
