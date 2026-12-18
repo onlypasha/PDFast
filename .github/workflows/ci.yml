@@ -30,11 +30,17 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libfontconfig1-dev
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libfontconfig1-dev python3-yaml
+      - name: Enforce read-only workflow permissions
+        if: runner.os == 'Linux'
+        run: /usr/bin/python3 .github/scripts/check-permissions.py
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo +stable test --workspace --locked
+      - name: Exercise the offline corpus with the real child process
+        run: python tools/sample.py 1 3 12
+      - run: cargo +stable test --locked -p pdf-app --test worker offline_worker_corpus -- --ignored --exact
       - name: Check migration verifier against the Rust test signature
         if: runner.os == 'Windows'
         shell: pwsh
@@ -102,5 +108,7 @@ jobs:
           persist-credentials: false
       - name: Structured fuzzing of generated pages and crops
         run: |
+          # Replay the same regression sequence on every PR, then vary it per run.
+          PDFAST_SEED=20261216 PDFAST_CASES=64 cargo test --locked -p pdf-core --test render generated_page_crops -- --exact
           echo "PDFAST_SEED=$PDFAST_SEED PDFAST_CASES=$PDFAST_CASES"
           cargo test --locked -p pdf-core --test render generated_page_crops -- --exact

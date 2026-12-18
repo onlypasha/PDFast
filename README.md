@@ -2,35 +2,26 @@
 
 **Read up to eight PDFs offline in one window.** Zoom in on a table in an appendix, then switch back to the report. Each tab keeps its own reading position and zoom level.
 
-**[Download the PDFast v0.3.2 installer for Windows x64 (8.67 MB)](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/PDFast-0.3.2-Windows-x64-Setup.exe)**
-
-[Installer SHA-256](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/PDFast-0.3.2-Windows-x64-Setup.exe.sha256) · [Portable version](#portable-version) · [Release notes](https://github.com/onlypasha/PDFast/releases/tag/v0.3.2)
-
-## Install on Windows x64
-
-Setup installs PDFast for your account in `%LOCALAPPDATA%\Programs\PDFast`. It adds a Start Menu shortcut and an entry in **Settings → Apps**. You can install offline without administrator access. Your default PDF reader stays the same.
-
-The installer has **no Windows Authenticode signature**. Run this command in PowerShell from your download folder. Compare the full hash with the installer checksum above. If they differ, stop.
-
-```powershell
-Get-FileHash .\PDFast-0.3.2-Windows-x64-Setup.exe -Algorithm SHA256
-```
-
-Close PDFast before running Setup. Open **PDFast** from the Start Menu, then drag a PDF into the window. Uninstalling leaves your profile and reading history in place.
+**[Recommended: verify and run the portable Windows x64 release](#portable-version)** · [Release notes](https://github.com/onlypasha/PDFast/releases/tag/v0.3.2)
 
 ## Portable version
 
-[Download the portable EXE for Windows x64](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/pdfast-windows-x86_64.exe) · [Manifest](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/pdfast-update.txt) · [Minisign signature](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/pdfast-update.txt.minisig)
+[Download PDFast v0.3.2 for Windows x64](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/pdfast-windows-x86_64.exe) · [Manifest](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/pdfast-update.txt) · [Minisign signature](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/pdfast-update.txt.minisig)
 
-The portable EXE is identical to the one Setup installs. After verification, you can run it directly from a folder of your choice.
+You can authenticate the portable EXE before running it, without installing PDFast.
 
 1. Save all three files above in an empty folder.
 2. Confirm the version and the full Ed25519 public key with the publisher through a trusted channel outside GitHub.
-3. Follow the [PowerShell 7 verification guide (in Indonesian)](docs/SIGNED_UPDATES.md) before running the EXE. Set `$v` to `'0.3.2'` in the PowerShell example. Verify the manifest’s Minisign signature and check the EXE’s size and SHA-256 against the manifest.
-
-Minisign covers the portable EXE through the signed manifest. It does not authenticate the installer.
+3. Follow the [PowerShell 7 verification guide (in Indonesian)](docs/SIGNED_UPDATES.md). Use `'0.3.2'` for `$v`. Verify the manifest’s signature, then ensure the executable matches the signed size and SHA-256. Stop if either check fails.
+4. Run the verified executable from a folder of your choice.
 
 **Upgrading from v0.2.2 or the v0.3.0 preview requires a one-time manual migration.** Close PDFast and back up the old EXE. Skip the old update button and keep the same profile to preserve your reading positions.
+
+## Optional Windows installer (unsigned)
+
+The [v0.3.2 Setup EXE](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/PDFast-0.3.2-Windows-x64-Setup.exe) has **no Authenticode signature** and is **not** covered by the portable release’s Minisign manifest. Its [SHA-256 checksum](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/PDFast-0.3.2-Windows-x64-Setup.exe.sha256) is published alongside it: this can catch corruption, but cannot independently authenticate the installer’s publisher. If you need verification before running software, choose the portable release above, not Setup.
+
+Setup is for users who want a Start Menu shortcut and an entry in **Settings → Apps**. It installs offline in `%LOCALAPPDATA%\Programs\PDFast` without administrator access and does not change the default PDF reader. Close PDFast before installation. Do not rerun the published v0.3.2 installer over a newer app. Uninstalling leaves your profile and reading history in place.
 
 ## Reading and printing
 

@@ -1,5 +1,6 @@
 //! Native desktop boundary. No PDF parsing, paths from documents or UI logic here.
 #![cfg(windows)]
+pub mod installer;
 pub mod sandbox;
 use std::{
     io,

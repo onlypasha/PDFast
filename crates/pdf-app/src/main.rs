@@ -54,6 +54,15 @@ fn main() -> eframe::Result {
                 match owner.attach(&cc.egui_ctx) {
                     Ok((profile, task)) => {
                         desktop = Some(task);
+                        // Updaters predating ARP sync may have installed this version.
+                        // Only a normal UI that owns the profile may reconcile metadata.
+                        #[cfg(all(windows, target_arch = "x86_64"))]
+                        if !benchmark && let Ok(exe) = std::env::current_exe() {
+                            pdf_windows::installer::sync_display_version(
+                                &exe,
+                                env!("CARGO_PKG_VERSION"),
+                            );
+                        }
                         app.profile = profile;
                         if let Some(dark) = app.profile.dark {
                             app.dark = dark;

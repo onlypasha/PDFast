@@ -104,6 +104,15 @@ fn generated_page_crops() {
             &[r as u8 * 255, g as u8 * 255, b as u8 * 255, 255],
             "seed={seed} case={case}"
         );
+        // Keep the unfiltered known-pixel oracle above. Independently compare
+        // cropped and full rendering across all three display filters.
+        let filter = [Filter::Original, Filter::Dark, Filter::Sepia][(case % 3) as usize];
+        let page = Tile { filter, ..page };
+        let image = if filter == Filter::Original {
+            image
+        } else {
+            doc.render(page).unwrap()
+        };
         let origin = [next(full[0]), next(full[1])];
         let size = [1 + next(full[0] - origin[0]), 1 + next(full[1] - origin[1])];
         let crop = doc

@@ -34,21 +34,37 @@ try {
     if ($PrepareOffline) {
         if (Test-Path -LiteralPath $signature) { throw 'Directory already contains a signature.' }
         $output = [IO.File]::Open($manifest, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
-        try { $output.Write([Text.Encoding]::ASCII.GetBytes($expected)) } finally { $output.Dispose() }
+        try {
+            $bytes = [Text.Encoding]::ASCII.GetBytes($expected)
+            $output.Write($bytes, 0, $bytes.Length)
+        } finally { $output.Dispose() }
         Write-Output "UNSIGNED manifest prepared. Review version $Version and SHA-256 $hash offline."
         return
     }
     if ((Get-Item -LiteralPath $manifest).Length -gt 512 -or
         (Get-Item -LiteralPath $signature).Length -gt 1024) { throw 'Unexpected metadata size.' }
-    $inputFile = [IO.File]::OpenRead($manifest)
+    # The updater accepts only four-line prehashed ED signatures; older CLIs
+    # may accept a legacy Ed packet despite -H. Check the packet, not the key.
+    $sigGuard = [IO.File]::OpenRead($signature)
     try {
-        $data = [IO.BinaryReader]::new($inputFile).ReadBytes(513)
-        if ([Convert]::ToBase64String($data) -cne [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($expected))) {
-            throw 'Mismatch in version, target, filename, length or digest.'
+        $lines = [IO.File]::ReadAllLines($signature)
+        if ($lines.Count -ne 4 -or !$lines[0].StartsWith('untrusted comment: ')) {
+            throw 'Expected four-line prehashed Minisign signature.'
         }
-        $cli = (Get-Command -Name $Minisign -CommandType Application -ErrorAction Stop).Source
-        & $cli -V -H -P $PublicKey -m $manifest -x $signature -q
-        if ($LASTEXITCODE -ne 0) { throw 'Minisign verification failed.' }
-    } finally { $inputFile.Dispose() }
+        $packet = [Convert]::FromBase64String($lines[1])
+        if ($packet.Length -ne 74 -or $packet[0] -ne 69 -or $packet[1] -ne 68) {
+            throw 'Expected prehashed ED signature.'
+        }
+        $inputFile = [IO.File]::OpenRead($manifest)
+        try {
+            $data = [IO.BinaryReader]::new($inputFile).ReadBytes(513)
+            if ([Convert]::ToBase64String($data) -cne [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($expected))) {
+                throw 'Mismatch in version, target, filename, length or digest.'
+            }
+            $cli = (Get-Command -Name $Minisign -CommandType Application -ErrorAction Stop).Source
+            & $cli -V -H -P $PublicKey -m $manifest -x $signature -q
+            if ($LASTEXITCODE -ne 0) { throw 'Minisign verification failed.' }
+        } finally { $inputFile.Dispose() }
+    } finally { $sigGuard.Dispose() }
     Write-Output "Verified PDFast v$Version for Windows x64. SHA-256 $hash"
 } finally { $stream.Dispose() }
