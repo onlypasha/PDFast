@@ -1,17 +1,22 @@
 name: Windows installer
 on:
   push:
-    paths:
-      - tools/release/windows/**
+    paths: &installer_paths
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - tools/release/**
       - .github/workflows/windows-installer.yml
+  pull_request:
+    paths: *installer_paths
   workflow_dispatch:
     inputs:
       run:
-        description: Successful CI run from release/v0.3.2
+        description: Successful push CI run on the selected release/vX.Y.Z ref
         type: string
         required: true
       commit:
-        description: Full SHA of the release build
+        description: Full SHA built by that run and currently selected for this dispatch
         type: string
         required: true
 
@@ -22,7 +27,7 @@ permissions:
 jobs:
   package:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
@@ -30,35 +35,61 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Retrieve the release candidate and check its embedded icons
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_RUN: ${{ inputs.run || '50210823631' }}
-          CANDIDATE: ${{ inputs.commit || '92c1d599a5375c05c14e6c265555f38f67d1270a' }}
+      - name: Read the checked-out workspace version
+        run: |
+          $version = & ./tools/release/windows/Get-ReleaseVersion.ps1
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Build the installer smoke payload from this push or PR
+        if: github.event_name != 'workflow_dispatch'
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $repo = 'onlypasha/PDFast'
-          if ($env:BUILD_RUN -notmatch '^\d+$' -or $env:CANDIDATE -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid source' }
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          $env:RUSTUP_TOOLCHAIN = 'stable'
+          $pin = (Get-Content -Raw -LiteralPath crates/pdf-app/src/app/update/release.pub).Trim()
+          ./tools/release/Stage-Pdfast.ps1 -PublicKey $pin
+          $stage = "target/staging/v$env:RELEASE_VERSION/pdfast-windows-x86_64.exe"
+          $dir = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\offline"
+          Copy-Item -LiteralPath $stage -Destination $dir.FullName
+      - name: Retrieve the exact release push artifact for offline signing
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.run }}
+          CANDIDATE: ${{ inputs.commit }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $repo = $env:GITHUB_REPOSITORY
+          $branch = "release/v$env:RELEASE_VERSION"
+          if ($env:BUILD_RUN -cnotmatch '\A[1-9][0-9]*\z' -or $env:CANDIDATE -cnotmatch '\A[0-9a-f]{40}\z' -or
+              $env:GITHUB_SHA -cne $env:CANDIDATE -or $env:GITHUB_REF -cne "refs/heads/$branch") {
+            throw 'Dispatch on the release branch at the exact reviewed build commit.'
+          }
           $run = gh api "repos/$repo/actions/runs/$env:BUILD_RUN" | ConvertFrom-Json
           if ($run.head_sha -cne $env:CANDIDATE -or $run.conclusion -ne 'success' -or
-              $run.event -ne 'push' -or $run.head_branch -cne 'release/v0.3.2' -or
-              $run.path -cne '.github/workflows/ci.yml') { throw 'Wrong release candidate run' }
+              $run.event -ne 'push' -or $run.head_branch -cne $branch -or
+              $run.head_repository.full_name -ine $repo -or $run.path -cne '.github/workflows/ci.yml') {
+            throw 'Wrong release candidate run'
+          }
           $inputDir = "$env:RUNNER_TEMP\unsigned"
           gh run download $env:BUILD_RUN --repo $repo --name pdfast-unsigned-windows-x86_64 --dir $inputDir
           $files = @(Get-ChildItem -LiteralPath $inputDir -Recurse -File)
           if ($files.Count -ne 1 -or $files[0].Name -cne 'pdfast-windows-x86_64.exe') { throw 'Wrong artifact' }
-          $exe = $files[0]
-          $dir = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\offline").FullName
-          Copy-Item -LiteralPath $exe.FullName -Destination $dir
-          $pin = 'RWRHDwXUksEosrOhelZXGNzLcLOnzmHke5D5zVxd1u9QwGnmRLNvPL3t'
-          if ((Get-Content -Raw crates/pdf-app/src/app/update/release.pub).Trim() -cne $pin) { throw 'Wrong pin' }
-          ./tools/release/Verify-Pdfast.ps1 -Directory $dir -PublicKey $pin -Version 0.3.2 -PrepareOffline
+          $dir = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\offline"
+          Copy-Item -LiteralPath $files[0].FullName -Destination $dir.FullName
+      - name: Prepare unsigned manifest and check embedded icons
+        run: |
+          $dir = "$env:RUNNER_TEMP\offline"
+          $exe = Get-Item -LiteralPath "$dir\pdfast-windows-x86_64.exe"
+          $pin = (Get-Content -Raw -LiteralPath crates/pdf-app/src/app/update/release.pub).Trim()
+          ./tools/release/Verify-Pdfast.ps1 -Directory $dir -PublicKey $pin -Version $env:RELEASE_VERSION -PrepareOffline
           ./tools/release/windows/Test-Icon.ps1 -Path $exe.FullName
-          $hash = (Get-FileHash $exe.FullName).Hash.ToLowerInvariant()
+          $hash = (Get-FileHash -LiteralPath $exe.FullName).Hash.ToLowerInvariant()
           "PAYLOAD_HASH=$hash" >> $env:GITHUB_ENV
-          Write-Output "Commit $env:CANDIDATE, EXE bytes $($exe.Length), SHA-256 $hash"
-          Write-Output "Unsigned manifest SHA-256 $((Get-FileHash "$dir\pdfast-update.txt").Hash)"
-      - name: Provision Inno Setup 7.1.1 and package the unchanged EXE
+          Write-Output "Unsigned v$env:RELEASE_VERSION at $env:GITHUB_SHA, EXE bytes $($exe.Length), SHA-256 $hash"
+      - name: Check that distribution packaging rejects unsigned or mismatched inputs
+        run: |
+          ./tools/release/windows/Test-PackagingGate.ps1 -Payload "$env:RUNNER_TEMP\offline\pdfast-windows-x86_64.exe" -ExpectedHash $env:PAYLOAD_HASH
+      - name: Build a smoke-test installer only (never a distribution artifact)
         run: |
           $setup = "$env:RUNNER_TEMP\innosetup-7.1.1-x64.exe"
           Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup -MaximumRetryCount 3
@@ -67,7 +98,7 @@ jobs:
           $opts = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR="' + $compiler + '"'
           $proc = Start-Process $setup -ArgumentList $opts -WindowStyle Hidden -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw 'Cannot install compiler' }
-          ./tools/release/windows/Build-Setup.ps1 -Payload "$env:RUNNER_TEMP\offline\pdfast-windows-x86_64.exe" -ExpectedHash $env:PAYLOAD_HASH -Directory "$env:RUNNER_TEMP\package" -Compiler "$compiler\ISCC.exe"
+          ./tools/release/windows/Build-Setup.ps1 -CandidateOnly -Payload "$env:RUNNER_TEMP\offline\pdfast-windows-x86_64.exe" -ExpectedHash $env:PAYLOAD_HASH -Directory "$env:RUNNER_TEMP\package" -Compiler "$compiler\ISCC.exe"
       - name: Install, open a PDF, reinstall and uninstall as a standard user
         run: |
           $work = (New-Item -ItemType Directory -Path "$env:PUBLIC\PDFastTest").FullName
@@ -104,7 +135,7 @@ jobs:
               Credential = $cred
               LoadUserProfile = $true
               WindowStyle = 'Hidden'
-              ArgumentList = "-NonInteractive -NoProfile -File Test-Setup.ps1 -Expected $env:PAYLOAD_HASH"
+              ArgumentList = "-NonInteractive -NoProfile -File Test-Setup.ps1 -Expected $env:PAYLOAD_HASH -Version $env:RELEASE_VERSION"
               RedirectStandardOutput = "$work\out.log"
               RedirectStandardError = "$work\err.log"
             }
@@ -116,15 +147,14 @@ jobs:
           } finally {
             Remove-LocalUser -SID $account.SID
           }
+      # Only the portable EXE and unsigned manifest may go to the offline signer.
+      # The smoke installer is not verified for distribution and is never uploaded.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'workflow_dispatch'
         with:
-          name: pdfast-v0.3.2-offline-signing
-          path: ${{ runner.temp }}/offline/
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: pdfast-setup-tested
-          path: ${{ runner.temp }}/package/dist/
+          name: pdfast-v${{ env.RELEASE_VERSION }}-offline-signing
+          path: |
+            ${{ runner.temp }}/offline/pdfast-windows-x86_64.exe
+            ${{ runner.temp }}/offline/pdfast-update.txt
           if-no-files-found: error
           retention-days: 14

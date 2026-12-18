@@ -2,13 +2,23 @@
 
 ## Cakupan
 
-PDFast 0.3.0 adalah prarilis untuk pengujian tanpa tanda tangan Minisign. Rilis stabil terakhir saat dokumen ini ditulis adalah 0.2.2. Perbaikan ditujukan ke versi terbaru. Belum ada jaminan pemeliharaan cabang lama.
+Gunakan [rilis stabil terbaru](https://github.com/onlypasha/PDFast/releases/latest). Perbaikan keamanan ditujukan ke versi terbaru. Tidak ada jaminan pemeliharaan untuk cabang lama.
 
 ## Batas perlindungan
 
 Worker memisahkan parsing, ekstraksi teks dan rasterisasi PDF dari jendela. Windows Job Object mengendalikan penggunaan sumber daya dan jumlah proses. Build desktop Windows v0.3.0 mewajibkan [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) tanpa kapabilitas tambahan untuk setiap worker. Kegagalan membuat profil, memverifikasi token atau memasang Job Object membatalkan peluncuran. Versi publik v0.2.2 dan worker Unix belum memiliki batas akses OS ini.
 
 Akses tetap bergantung pada kebijakan Windows, termasuk ACL untuk semua paket aplikasi, direktori profil sementara dan pengecualian jaringan lokal. Proses utama masih memiliki izin pengguna, membuka berkas, menangani balasan IPC, dan menjalankan fitur cetak serta pembaruan. Hindari membuka lampiran yang mencurigakan dalam sesi yang memiliki akses ke data sensitif.
+
+### Worker Linux dan macOS
+
+[Launcher desktop](crates/pdf-app/src/worker/isolated.rs) mengirim byte PDF dan kata sandi lewat pipe; worker tidak menerima path dokumen. Batas ukuran IPC, batas ruang alamat (`RLIMIT_AS`) dan watchdog per permintaan membatasi penggunaan sumber daya. Ketiganya **bukan** batas izin berkas atau jaringan.
+
+Pada build yang memuat perbaikan ini, sebelum membaca IPC, worker Unix mengatur batas lunak dan keras ukuran berkas core ke nol. Di Linux worker juga menonaktifkan dump memori oleh kernel (`PR_SET_DUMPABLE=0`) dan mewajibkan [`no_new_privs`](https://docs.kernel.org/userspace-api/no_new_privs.html) agar eksekusi program berikutnya tidak memperoleh hak tambahan. Jika pemasangan kebijakan gagal, worker berhenti sebelum parsing; tidak ada percobaan ulang tanpa kebijakan. Pengaturan ini hanya berlaku pada worker, bukan pada UI atau pemanggil pustaka `pdf-core`. Pengaturan core bukan jaminan bahwa tidak ada swap, laporan diagnostik OS, atau rekaman oleh administrator.
+
+**Batas yang masih terbuka:** Linux dan macOS masih menjalankan worker dengan izin akun pengguna. Perbaikan ini tidak memblokir akses berkas pribadi, jaringan, atau pembuatan proses. Untuk PDF yang tidak dipercaya, gunakan lingkungan terpisah tanpa data sensitif dan tanpa jaringan.
+
+Sebelum mengklaim sandbox Unix: tetapkan kebijakan filesystem hanya-baca untuk runtime/font yang diperlukan, tolak akses ke data pengguna dan jaringan, batasi proses turunan serta deskriptor warisan. Uji tiap OS secara native: berkas uji privat dan soket lokal sintetis harus ditolak, sedangkan render font, teks, scan dan PDF berkunci lewat pipe harus tetap berhasil. Worker harus menolak mulai bila kebijakan tersebut tidak bisa dipasang. Ini kriteria penerimaan, bukan fitur yang sudah tersedia.
 
 ### Cakupan uji AppContainer
 

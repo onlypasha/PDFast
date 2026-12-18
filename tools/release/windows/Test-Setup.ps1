@@ -1,7 +1,10 @@
 #requires -Version 7.0
 # Only for a disposable standard account on a fresh Windows x64 runner.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Expected)
+param(
+    [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$Expected,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version
+)
 $ErrorActionPreference = 'Stop'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
@@ -23,7 +26,7 @@ $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'PDFast.lnk'
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFast_is1'
 $legacyKey = $key.Replace('PDFast_is1','PDFast')
 $history = "$local\PDFast\history.tsv"
-$setup = "$PSScriptRoot\PDFast-0.3.2-Windows-x64-Setup.exe"
+$setup = "$PSScriptRoot\PDFast-$Version-Windows-x64-Setup.exe"
 $sample = "$PSScriptRoot\navigation.pdf"
 $legacySetup = "$PSScriptRoot\v031.exe"
 
@@ -65,13 +68,43 @@ function Assert-Installed {
         $shortcut.IconLocation.Replace(' ','') -ine "$exe,0".Replace(' ','')) { throw "Shortcut icon: $($shortcut.IconLocation)" }
     if ((Test-Path $legacyKey) -or (Test-Path "$root\Uninstall.exe")) { throw 'Stale NSIS registration' }
     $entry = Get-ItemProperty -LiteralPath $key
-    if ($entry.DisplayName -cne 'PDFast' -or $entry.DisplayVersion -cne '0.3.2' -or
+    if ($entry.DisplayName -cne 'PDFast' -or $entry.DisplayVersion -cne $Version -or
         $entry.InstallLocation.TrimEnd('\') -ine $root -or $entry.UninstallString.Trim('"') -ine $uninstall -or
         $entry.DisplayIcon.Replace('"','') -ine "$exe,0" -or !(Test-Path $uninstall)) {
         throw "Bad uninstall registration: $($entry | ConvertTo-Json -Compress)"
     }
     if ((Get-PdfChoice) -cne $before) { throw 'PDF association changed' }
     Write-Output "PASS: $exe SHA-256 $expected, Start Menu target, HKCU uninstall, PDF association"
+}
+function Assert-NoDowngrade {
+    # Use only in the disposable profile checked below. This generated benign
+    # assembly has the same release version, plus one in the fourth PE field.
+    # It is used as file metadata, never launched.
+    $tmp = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('pdfast-version-' + [guid]::NewGuid()))).FullName
+    $fixture = Join-Path $tmp 'newer.dll'
+    $backup = Join-Path $tmp 'old.exe'
+    try {
+        Add-Type -OutputAssembly $fixture -TypeDefinition @"
+[assembly: System.Reflection.AssemblyFileVersion("$Version.1")]
+public class PdfastVersionMarker {}
+"@
+        $info = (Get-Item -LiteralPath $fixture).VersionInfo
+        if ($info.FileVersion -cne "$Version.1") { throw 'Bad test version resource' }
+        Copy-Item -LiteralPath $exe -Destination $backup
+        try {
+            Copy-Item -LiteralPath $fixture -Destination $exe -Force
+            $log = Join-Path $tmp 'setup.log'
+            $options = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $log + '"'
+            $proc = Start-Process -FilePath $setup -ArgumentList $options -Wait -PassThru
+            if ($proc.ExitCode -ne 7 -or !(Select-String -LiteralPath $log -SimpleMatch 'A newer PDFast executable is already installed.')) {
+                throw "Expected downgrade rejection at PrepareToInstall; exit $($proc.ExitCode)."
+            }
+            if ((Get-FileHash $exe).Hash -cne (Get-FileHash $fixture).Hash -or
+                (Get-ItemPropertyValue -LiteralPath $key -Name DisplayVersion) -cne $Version -or
+                (Get-FileHash $history).Hash -cne $saved) { throw 'Downgrade rejection mutated installed state' }
+            Write-Output 'PASS: a stale uninstall entry did not allow replacing a newer executable'
+        } finally { Copy-Item -LiteralPath $backup -Destination $exe -Force }
+    } finally { [IO.Directory]::Delete($tmp, $true) }
 }
 try {
     Write-Output "Standard user $($identity.Name), local app data $local"
@@ -85,6 +118,8 @@ try {
     Assert-Installed
     Assert-ShellIcon $exe
     Assert-ShellIcon $uninstall
+    # Simulate an update performed by a legacy client that did not refresh ARP.
+    Set-ItemProperty -LiteralPath $key -Name DisplayVersion -Value '0.0.0'
     $app = Start-Process -FilePath $exe -ArgumentList ('"' + $sample + '"') -PassThru
     try {
         $limit = [DateTime]::UtcNow.AddSeconds(75)
@@ -97,6 +132,10 @@ try {
             $ready = $app.MainWindowHandle -ne 0 -and $app.Responding -and $docs.Count -eq 1
         } until ($ready -or [DateTime]::UtcNow -ge $limit)
         if (!$ready) { throw "PDF open timed out: hwnd=$($app.MainWindowHandle), history matches=$($docs.Count)" }
+        if ((Get-ItemPropertyValue -LiteralPath $key -Name DisplayVersion) -cne $Version) {
+            throw 'Normal launch failed to repair the stale Installed Apps version.'
+        }
+        Write-Output 'PASS: installed app repaired stale DisplayVersion on normal launch'
         Write-Output "PASS: responsive GUI hwnd=$($app.MainWindowHandle), opened navigation.pdf, recorded history"
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(20000) -or $app.ExitCode -ne 0) { throw 'GUI did not close cleanly' }
     } finally {
@@ -107,6 +146,8 @@ try {
     Assert-Installed
     if ((Get-FileHash $history).Hash -ne $saved) { throw 'Reinstall changed history' }
     Write-Output 'PASS: reinstall preserved history'
+    Assert-NoDowngrade
+    Assert-Installed
     Invoke-Setup $uninstall
     foreach ($p in $root,$link,$key) {
         if (Test-Path -LiteralPath $p) { throw "Uninstall left $p" }

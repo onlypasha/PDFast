@@ -338,7 +338,7 @@ fn install(
     package: Package,
     exe: &Path,
     launch: impl FnOnce(&Path) -> io::Result<()>,
-) -> Result<()> {
+) -> Result<Version> {
     verify(&package)?;
     let backup = tempfile::Builder::new()
         .prefix(&format!("PDFast-backup-v{VERSION}-"))
@@ -365,15 +365,19 @@ fn install(
         rollback()?;
         return Err(error);
     }
-    Ok(())
+    Ok(package.candidate.0.version)
 }
 
 impl Restart {
     pub fn run(self) {
         let result = std::env::current_exe().map_err(|_| DISK).and_then(|exe| {
-            install(self.package, &exe, |path| {
+            let version = install(self.package, &exe, |path| {
                 Command::new(path).args(&self.paths).spawn().map(|_| ())
-            })
+            })?;
+            // ARP is installer metadata, not part of the update transaction.
+            // A missing registration or denied write must not undo a successful launch.
+            pdf_windows::installer::sync_display_version(&exe, &version.to_string());
+            Ok(())
         });
         if let Err(message) = result {
             rfd::MessageDialog::new()

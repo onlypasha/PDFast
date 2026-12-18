@@ -101,12 +101,33 @@ fn recv<T: DeserializeOwned>(input: &mut impl Read, limit: usize) -> io::Result<
     Ok(serde_json::from_slice(&buf)?)
 }
 
+// Set policy in the dedicated child only, before creating the parser thread
+// or reading any IPC (including the password). These are not filesystem or
+// network access controls. Do not continue with a partially configured child.
+#[cfg(unix)]
+fn harden_unix_worker() -> io::Result<()> {
+    rlimit::Resource::CORE.set(0, 0)?;
+    #[cfg(target_os = "linux")]
+    {
+        rustix::thread::set_no_new_privs(true)?;
+        // Linux ignores RLIMIT_CORE when core_pattern pipes to a helper.
+        use rustix::process::{DumpableBehavior, set_dumpable_behavior};
+        set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
+    }
+    Ok(())
+}
+
 pub fn enter_worker() -> bool {
     if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(FLAG)) {
         return false;
     }
     #[cfg(windows)]
     if !pdf_windows::sandbox::is_isolated() {
+        return true;
+    }
+    #[cfg(unix)]
+    if harden_unix_worker().is_err() {
+        // The broker gets EOF, never a Ready response or an unrestricted parser.
         return true;
     }
     // The child's stdout is exclusively the protocol stream. Keep the larger
@@ -486,5 +507,44 @@ mod tests {
         assert!(session.input.read_exact(&mut byte).is_err());
         assert!(start.elapsed() >= DEADLINE.saturating_sub(Duration::from_secs(1)));
         assert!(start.elapsed() < DEADLINE + Duration::from_secs(10));
+    }
+}
+
+// tests/worker.rs includes this module and already exercises the production
+// child through the IPC protocol with real (synthetic) fixture PDFs.
+#[cfg(all(unix, test))]
+mod unix_policy_tests {
+    use super::*;
+
+    #[test]
+    fn worker_policy_is_inherited_by_parser_thread() {
+        const HELPER: &str = "PDFAST_TEST_UNIX_POLICY_HELPER";
+        const SUCCESS: &str = "worker-policy-checked";
+        if std::env::var_os(HELPER).is_some() {
+            harden_unix_worker().unwrap();
+            std::thread::spawn(|| {
+                assert_eq!(rlimit::Resource::CORE.get().unwrap(), (0, 0));
+                #[cfg(target_os = "linux")]
+                {
+                    use rustix::process::{DumpableBehavior, dumpable_behavior};
+                    assert_eq!(dumpable_behavior().unwrap(), DumpableBehavior::NotDumpable);
+                    assert!(rustix::thread::no_new_privs().unwrap());
+                }
+            })
+            .join()
+            .unwrap();
+            println!("{SUCCESS}");
+            return;
+        }
+        // Never change limits for the shared test runner. Re-enter exactly
+        // this test in a disposable child and ensure the filter really ran it.
+        let current = std::thread::current();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", current.name().unwrap(), "--nocapture"])
+            .env(HELPER, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains(SUCCESS));
     }
 }

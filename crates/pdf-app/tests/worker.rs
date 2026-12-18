@@ -59,6 +59,51 @@ fn private_password_pipe_and_failed_document_do_not_affect_another_tab() {
     assert!(!healthy.failed());
 }
 
+/// tools/sample.py generates valid documents locally: no external PDFs or credentials.
+/// Run with python tools/sample.py 1 3 12, then the exact ignored test below.
+#[test]
+#[ignore = "requires locally generated sample PDFs"]
+fn offline_worker_corpus() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    let exe = Path::new(env!("CARGO_BIN_EXE_pdfast"));
+    for n in [1_usize, 3, 12] {
+        let path = root.join(format!("bench-{n}.pdf"));
+        let doc = isolated::Document::open_in(exe, &path, "").unwrap();
+        assert_eq!(doc.sizes, vec![Some([600., 780.]); n]);
+        for page in 0..n {
+            let text = doc.page_text(page).text;
+            assert!(
+                text.contains(&format!("Section {}.01", page + 1)),
+                "{} page {}: missing text",
+                path.display(),
+                page + 1
+            );
+            let size = [100, 130];
+            let tile = Tile {
+                page,
+                full: size,
+                origin: [0, 0],
+                size,
+                turns: 0,
+                filter: Filter::Original,
+            };
+            let mut pixels = vec![0; 100 * 130 * 4];
+            doc.render_into(tile, &mut pixels).unwrap();
+            // The top-left pixel is inside a blue banner; the last is white.
+            assert!(pixels[2] > pixels[0], "document={n} page={page}");
+            assert_eq!(&pixels[pixels.len() - 4..], &[255; 4]);
+            assert!(!doc.failed(), "document={n} page={page}");
+        }
+    }
+    for mode in ["AES-128", "AES-256", "RC4-128"] {
+        let file = format!("{mode}.pdf");
+        assert!(matches!(open(&file, ""), Err(OpenError::Locked)));
+        let doc = open(&file, "reader").unwrap();
+        assert_eq!(doc.sizes, [Some([600., 780.])]);
+        assert!(!doc.failed());
+    }
+}
+
 /// Run with tools/corpus.ps1 after building the release viewer.
 #[test]
 #[ignore = "requires the pinned public PDF corpus"]

@@ -1,4 +1,6 @@
-#define Version "0.3.2"
+#ifndef Version
+#error Build via Build-Setup.ps1 to pass the verified workspace version
+#endif
 [Setup]
 AppId=PDFast
 AppName=PDFast
@@ -35,7 +37,7 @@ FinishedHeadingLabel=PDFast is ready
 FinishedLabel=Open PDFast from the Start Menu or launch it now.
 
 [Files]
-Source: "{#Payload}"; DestDir: "{app}"; DestName: "pdfast.exe"; Flags: ignoreversion
+Source: "{#Payload}"; DestDir: "{app}"; DestName: "pdfast.exe"; Flags: replacesameversion
 
 [Icons]
 Name: "{userprograms}\PDFast"; Filename: "{app}\pdfast.exe"; WorkingDir: "{app}"; IconFilename: "{app}\pdfast.exe"; IconIndex: 0
@@ -48,6 +50,30 @@ Filename: "{app}\pdfast.exe"; Description: "Open PDFast"; Flags: postinstall unc
 Type: dirifempty; Name: "{app}"
 
 [Code]
+// DisplayVersion can lag after an in-place self-update. Check the actual image
+// before setup changes files or registration, including in /VERYSILENT mode.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Image: String;
+  Installed, Target: Int64;
+begin
+  Result := '';
+  Image := ExpandConstant('{app}\pdfast.exe');
+  if not FileExists(Image) then Exit;
+  if not StrToVersion('{#Version}.0', Target) then
+    Result := 'Could not determine the setup version.'
+  else if GetPackedVersion(Image, Installed) then
+  begin
+    if ComparePackedVersion(Installed, Target) > 0 then
+      Result := 'A newer PDFast executable is already installed. Use a matching or newer installer.';
+  end
+  else if CompareText(GetSHA256OfFile(Image),
+    'e156a2abd8214f1c3a6378fbbd133a5dc421eec2e8cb990b565b802923614445') <> 0 then
+    // This exact signed v0.3.1 portable/NSIS payload predates PE version resources.
+    Result := 'The installed executable has an unknown version. Back it up and verify it before continuing.';
+  if Result <> '' then Log(Result);
+end;
+
 // Retire only the per-user registration and uninstaller of our 0.3.1 NSIS setup.
 // Never run a command read from the registry or remove the profile directory.
 procedure CurStepChanged(CurStep: TSetupStep);
