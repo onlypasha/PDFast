@@ -1,29 +1,30 @@
-# PDFast v0.3.1 Windows x64 setup
+# Windows x64 installer
 
-The setup installs the same verified portable EXE under `%LOCALAPPDATA%\Programs\PDFast\pdfast.exe`. It creates a per-user Start Menu shortcut and an entry in **Settings > Apps**. Close PDFast before installing, reinstalling or uninstalling. Use `/S` for unattended installation or removal. The installer does not fetch dependencies or change PDF associations. Uninstall preserves the separate profile, reading history and any updater backups.
+PDFast 0.3.2 uses Inno Setup 7.1.1. It installs the portable EXE in `%LOCALAPPDATA%\Programs\PDFast`, adds a Start Menu shortcut, and registers a per-user uninstaller. Setup works offline and leaves the default PDF association alone. Uninstall keeps the separate profile, history and updater backups.
 
-The installer has **no Authenticode signature**. The Minisign signature authenticates the portable payload via its manifest. The adjacent SHA-256 file checks the installer download for corruption and does not independently establish its publisher.
+The Windows SDK resource compiler embeds [PDFast.ico](../crates/pdf-app/PDFast.ico) and the package version in the application at link time. Set `RC` to the full path of `rc.exe` if the SDK is outside the standard location. The app icon includes ten sizes from 16 to 256 pixels. Setup uses the same file for its shell icon and the wizard artwork.
 
-[Download setup](https://github.com/onlypasha/PDFast/releases/download/v0.3.1/PDFast-0.3.1-Windows-x64-Setup.exe) · [Checksum](https://github.com/onlypasha/PDFast/releases/download/v0.3.1/PDFast-0.3.1-Windows-x64-Setup.exe.sha256) · [Publication and download checks](https://github.com/onlypasha/PDFast/actions/runs/50095710354)
+## Stage and test before signing
 
-```text
-10dcbb64f2406332508819a5b6f56cf34c92674f2e7dc4239679ce205d2e17ac  PDFast-0.3.1-Windows-x64-Setup.exe
-```
+1. Build once from the reviewed `release/v0.3.2` commit using [release CI](../.github/workflows/ci.yml). Check the CI results, commit, file size and full SHA-256. The Windows upload contains an unsigned EXE.
+2. Run the [installer workflow](../.github/workflows/windows-installer.yml) against that successful run and full commit SHA. It retrieves the exact artifact, checks the version, PE architecture and embedded icons, and prepares a canonical unsigned manifest. The installer compiler is pinned by SHA-256. The installer job never invokes Cargo.
+3. On a disposable Windows x64 runner the smoke test uses a fresh standard account. It drives the interactive wizard, checks the Start Menu shortcut, uninstall registration, PDF association and installed EXE digest, then opens the navigation fixture in PDFast. A responsive window and a new history entry confirm the app opened the document. The test also exercises reinstall, uninstall and migration from the published v0.3.1 NSIS installer. It does not compare rendered pixels.
+4. Download `pdfast-v0.3.2-offline-signing` on a separate networked computer. Transfer the EXE and unsigned manifest to the offline device. Recheck the public key and compare the EXE with the trusted build record. Independently reconstruct and compare all five manifest lines including the final LF before signing. Follow the [offline signing procedure](SIGNED_UPDATES.md). Never put signing secrets on a runner.
+5. Keep `pdfast-setup-tested` separate. After signing, verify the original EXE, manifest and signature together using [Verify-Pdfast.ps1](../tools/release/Verify-Pdfast.ps1) with the trusted key. Only pair this installer with that exact tested payload. The manifest does not sign the installer. The installer checksum is for integrity and provides no Authenticode signature.
 
-## Build on Windows x64
+Neither staging nor packaging publishes assets, changes a Git tag or modifies an existing release. Update the README download links only after publication.
 
-Use PowerShell 7 and NSIS 3.13. Run from the repository root on a networked build machine. Choose a new output directory.
+## Repeat packaging on a Windows build machine
+
+Use PowerShell 7, the staged EXE and the SHA-256 recorded by release CI. Choose a new output folder.
 
 ```powershell
-./tools/release/windows/Build-Setup.ps1 -Directory "$env:TEMP\pdfast-setup-v031" -MakeNSIS C:\msys64\mingw64\bin\makensis.exe
+$hash = Read-Host 'Full release CI SHA-256'
+./tools/release/windows/Build-Setup.ps1 -Payload .\pdfast-windows-x86_64.exe -ExpectedHash $hash -Directory .\target\setup-032 -Compiler 'C:\Program Files\Inno Setup 7\ISCC.exe'
 ```
 
-The script downloads all three original release assets, checks their fixed hashes and payload size, checks the ED header, then runs the repository verifier with the pinned Minisign 2.0.1 CLI and public key. It never builds the PDF reader. The two files under `dist` are the setup and its checksum. Rebuilding with another compiler package or at another time can change the installer digest. Publish the exact tested artifact.
+The installer and its checksum appear in `dist`. A new build can have a different digest and needs its own tests. For unattended installation or removal use `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. Close PDFast first.
 
-## Test and publish
+## Previous release
 
-[Windows installer CI](../.github/workflows/windows-installer.yml) provisions the compiler and uses a temporary standard account on a disposable Windows runner. It checks the installed bytes, shortcut, uninstall registry values and PDF association. A responsive PDFast window and a new history record for `navigation.pdf` demonstrate that the app opened the fixture. The smoke test does not compare pixels or navigate the Settings UI.
-
-The [Windows setup run](https://github.com/onlypasha/PDFast/actions/runs/50095414642) passed installation, GUI opening, reinstallation and removal with the same history hash. The [Windows updater regression](https://github.com/onlypasha/PDFast/actions/runs/50093869760) checked that the extra filenames leave portable update selection unchanged.
-
-The packaging job has read-only repository permissions. The general repository CI also builds Rust code independently. Its outputs are never used for setup. Publication is a separate, version-specific operation. Never re-upload the original three files or introduce an asset called `pdfast.exe`. For a future version, review the new signed release and refresh every version-specific pin and test expectation before packaging.
+[PDFast 0.3.1](https://github.com/onlypasha/PDFast/releases/tag/v0.3.1) uses NSIS and the old `/S` switch. See its [archived packaging and test instructions](https://github.com/onlypasha/PDFast/blob/a8a87a3d486772fce0a6268b90dd3066a340e640/docs/WINDOWS_INSTALLER.md).

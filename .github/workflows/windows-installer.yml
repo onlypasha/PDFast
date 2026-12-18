@@ -5,8 +5,18 @@ on:
       - tools/release/windows/**
       - .github/workflows/windows-installer.yml
   workflow_dispatch:
+    inputs:
+      run:
+        description: Successful CI run from release/v0.3.2
+        type: string
+        required: true
+      commit:
+        description: Full SHA of the release build
+        type: string
+        required: true
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -20,19 +30,53 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Provision NSIS from the signed MSYS2 packages
+      - name: Retrieve the release candidate and check its embedded icons
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.run || '50210823631' }}
+          CANDIDATE: ${{ inputs.commit || '92c1d599a5375c05c14e6c265555f38f67d1270a' }}
         run: |
-          & C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --needed --noconfirm mingw-w64-x86_64-nsis'
-          if ($LASTEXITCODE) { throw 'NSIS package installation failed' }
-          & C:\msys64\mingw64\bin\makensis.exe /VERSION
-      - name: Verify public signed payload and compile setup
-        run: ./tools/release/windows/Build-Setup.ps1 -Directory "$env:RUNNER_TEMP\package" -MakeNSIS C:\msys64\mingw64\bin\makensis.exe
+          $PSNativeCommandUseErrorActionPreference = $true
+          $repo = 'onlypasha/PDFast'
+          if ($env:BUILD_RUN -notmatch '^\d+$' -or $env:CANDIDATE -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid source' }
+          $run = gh api "repos/$repo/actions/runs/$env:BUILD_RUN" | ConvertFrom-Json
+          if ($run.head_sha -cne $env:CANDIDATE -or $run.conclusion -ne 'success' -or
+              $run.event -ne 'push' -or $run.head_branch -cne 'release/v0.3.2' -or
+              $run.path -cne '.github/workflows/ci.yml') { throw 'Wrong release candidate run' }
+          $inputDir = "$env:RUNNER_TEMP\unsigned"
+          gh run download $env:BUILD_RUN --repo $repo --name pdfast-unsigned-windows-x86_64 --dir $inputDir
+          $files = @(Get-ChildItem -LiteralPath $inputDir -Recurse -File)
+          if ($files.Count -ne 1 -or $files[0].Name -cne 'pdfast-windows-x86_64.exe') { throw 'Wrong artifact' }
+          $exe = $files[0]
+          $dir = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\offline").FullName
+          Copy-Item -LiteralPath $exe.FullName -Destination $dir
+          $pin = 'RWRHDwXUksEosrOhelZXGNzLcLOnzmHke5D5zVxd1u9QwGnmRLNvPL3t'
+          if ((Get-Content -Raw crates/pdf-app/src/app/update/release.pub).Trim() -cne $pin) { throw 'Wrong pin' }
+          ./tools/release/Verify-Pdfast.ps1 -Directory $dir -PublicKey $pin -Version 0.3.2 -PrepareOffline
+          ./tools/release/windows/Test-Icon.ps1 -Path $exe.FullName
+          $hash = (Get-FileHash $exe.FullName).Hash.ToLowerInvariant()
+          "PAYLOAD_HASH=$hash" >> $env:GITHUB_ENV
+          Write-Output "Commit $env:CANDIDATE, EXE bytes $($exe.Length), SHA-256 $hash"
+          Write-Output "Unsigned manifest SHA-256 $((Get-FileHash "$dir\pdfast-update.txt").Hash)"
+      - name: Provision Inno Setup 7.1.1 and package the unchanged EXE
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup-7.1.1-x64.exe"
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup -MaximumRetryCount 3
+          if ((Get-FileHash $setup).Hash -ine '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw 'Compiler digest mismatch' }
+          $compiler = "$env:RUNNER_TEMP\Inno7"
+          $opts = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR="' + $compiler + '"'
+          $proc = Start-Process $setup -ArgumentList $opts -WindowStyle Hidden -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw 'Cannot install compiler' }
+          ./tools/release/windows/Build-Setup.ps1 -Payload "$env:RUNNER_TEMP\offline\pdfast-windows-x86_64.exe" -ExpectedHash $env:PAYLOAD_HASH -Directory "$env:RUNNER_TEMP\package" -Compiler "$compiler\ISCC.exe"
       - name: Install, open a PDF, reinstall and uninstall as a standard user
         run: |
           $work = (New-Item -ItemType Directory -Path "$env:PUBLIC\PDFastTest").FullName
           Copy-Item "$env:RUNNER_TEMP\package\dist\*.exe" $work
           Copy-Item ./crates/pdf-core/tests/fixtures/navigation.pdf $work
           Copy-Item ./tools/release/windows/Test-Setup.ps1 $work
+          Copy-Item ./tools/release/windows/Test-Wizard.ps1 $work
+          Invoke-WebRequest 'https://github.com/onlypasha/PDFast/releases/download/v0.3.1/PDFast-0.3.1-Windows-x64-Setup.exe' -OutFile "$work\v031.exe" -MaximumRetryCount 3
+          if ((Get-FileHash "$work\v031.exe").Hash -ine '10dcbb64f2406332508819a5b6f56cf34c92674f2e7dc4239679ce205d2e17ac') { throw 'Wrong migration fixture' }
           $user = 'PDFastTester'
           $password = ConvertTo-SecureString (([guid]::NewGuid().ToString('N')) + 'aA7!') -AsPlainText -Force
           $account = New-LocalUser -Name $user -Password $password
@@ -60,7 +104,7 @@ jobs:
               Credential = $cred
               LoadUserProfile = $true
               WindowStyle = 'Hidden'
-              ArgumentList = '-NonInteractive -NoProfile -File Test-Setup.ps1'
+              ArgumentList = "-NonInteractive -NoProfile -File Test-Setup.ps1 -Expected $env:PAYLOAD_HASH"
               RedirectStandardOutput = "$work\out.log"
               RedirectStandardError = "$work\err.log"
             }
@@ -74,7 +118,13 @@ jobs:
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: pdfast-setup-tested
-          path: ${{ runner.temp }}/package/dist/*
+          name: pdfast-v0.3.2-offline-signing
+          path: ${{ runner.temp }}/offline/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pdfast-setup-tested
+          path: ${{ runner.temp }}/package/dist/
+          if-no-files-found: error
+          retention-days: 14
