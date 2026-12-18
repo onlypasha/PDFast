@@ -19,6 +19,27 @@ fn parse(value: &serde_json::Value) -> Result<Option<Candidate>> {
 }
 
 #[test]
+fn installer_and_checksum_do_not_change_the_portable_candidate() {
+    let mut metadata = release("v0.3.1");
+    let assets = metadata["assets"].as_array_mut().unwrap();
+    for name in [
+        "PDFast-0.3.1-Windows-x64-Setup.exe",
+        "PDFast-0.3.1-Windows-x64-Setup.exe.sha256",
+    ] {
+        assets.insert(0, json!({
+            "name": name, "state": "uploaded", "size": 100,
+            "browser_download_url": format!("https://github.com/onlypasha/PDFast/releases/download/v0.3.1/{name}")
+        }));
+    }
+    let bytes = serde_json::to_vec(&metadata).unwrap();
+    let candidate = select(&bytes, "0.3.0").unwrap().unwrap();
+    assert_eq!(candidate.size, 1024);
+    assert_eq!(candidate.hash, HASH);
+    assert_eq!(candidate.version.to_string(), "0.3.1");
+    assert!(select(&bytes, "0.3.1").unwrap().is_none());
+}
+
+#[test]
 fn offers_only_new_stable_versions() {
     for tag in ["v0.9.2", "v0.8.2", "v1.0.0-beta.2", "v1.1.0+local"] {
         assert!(parse(&release(tag)).unwrap().is_none());

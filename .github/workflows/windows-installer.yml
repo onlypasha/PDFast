@@ -1,0 +1,80 @@
+name: Windows installer
+on:
+  push:
+    paths:
+      - tools/release/windows/**
+      - .github/workflows/windows-installer.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Provision NSIS from the signed MSYS2 packages
+        run: |
+          & C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --needed --noconfirm mingw-w64-x86_64-nsis'
+          if ($LASTEXITCODE) { throw 'NSIS package installation failed' }
+          & C:\msys64\mingw64\bin\makensis.exe /VERSION
+      - name: Verify public signed payload and compile setup
+        run: ./tools/release/windows/Build-Setup.ps1 -Directory "$env:RUNNER_TEMP\package" -MakeNSIS C:\msys64\mingw64\bin\makensis.exe
+      - name: Install, open a PDF, reinstall and uninstall as a standard user
+        run: |
+          $work = (New-Item -ItemType Directory -Path "$env:PUBLIC\PDFastTest").FullName
+          Copy-Item "$env:RUNNER_TEMP\package\dist\*.exe" $work
+          Copy-Item ./crates/pdf-core/tests/fixtures/navigation.pdf $work
+          Copy-Item ./tools/release/windows/Test-Setup.ps1 $work
+          $user = 'PDFastTester'
+          $password = ConvertTo-SecureString (([guid]::NewGuid().ToString('N')) + 'aA7!') -AsPlainText -Force
+          $account = New-LocalUser -Name $user -Password $password
+          try {
+            $users = Get-LocalGroup -SID 'S-1-5-32-545'
+            if (!(Get-LocalGroupMember $users | Where-Object SID -eq $account.SID)) {
+              Add-LocalGroupMember -Group $users -Member $account
+            }
+            Start-Service seclogon
+            $cred = [pscredential]::new("$env:COMPUTERNAME\$user", $password)
+            # Start-Process otherwise passes runneradmin's profile paths to the alternate login.
+            $homeDir = "C:\Users\$user"
+            $opts = @{
+              Environment = @{
+                USERPROFILE = $homeDir
+                USERNAME = $user
+                HOMEPATH = "\Users\$user"
+                APPDATA = "$homeDir\AppData\Roaming"
+                LOCALAPPDATA = "$homeDir\AppData\Local"
+                TMP = "$homeDir\AppData\Local\Temp"
+                TEMP = "$homeDir\AppData\Local\Temp"
+              }
+              FilePath = "$PSHOME\pwsh.exe"
+              WorkingDirectory = $work
+              Credential = $cred
+              LoadUserProfile = $true
+              WindowStyle = 'Hidden'
+              ArgumentList = '-NonInteractive -NoProfile -File Test-Setup.ps1'
+              RedirectStandardOutput = "$work\out.log"
+              RedirectStandardError = "$work\err.log"
+            }
+            $proc = Start-Process @opts -Wait -PassThru
+            Get-Content "$work\out.log","$work\err.log"
+            if ($proc.ExitCode -ne 0 -or !(Select-String -Path "$work\out.log" -SimpleMatch 'PASS: uninstall removed')) {
+              throw "Standard user test failed: $($proc.ExitCode)"
+            }
+          } finally {
+            Remove-LocalUser -SID $account.SID
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pdfast-setup-tested
+          path: ${{ runner.temp }}/package/dist/*
+          if-no-files-found: error
+          retention-days: 7
