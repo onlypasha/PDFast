@@ -43,6 +43,10 @@ Name: "{userprograms}\PDFast"; Filename: "{app}\pdfast.exe"; WorkingDir: "{app}"
 [Run]
 Filename: "{app}\pdfast.exe"; Description: "Open PDFast"; Flags: postinstall unchecked nowait skipifsilent runasoriginaluser
 
+[UninstallDelete]
+; Inno does not own a directory created by the previous NSIS installer.
+Type: dirifempty; Name: "{app}"
+
 [Code]
 // Retire only the per-user registration and uninstaller of our 0.3.1 NSIS setup.
 // Never run a command read from the registry or remove the profile directory.
