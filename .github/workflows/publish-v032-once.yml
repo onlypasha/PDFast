@@ -1,0 +1,140 @@
+name: Publish verified PDFast v0.3.2
+on:
+  push:
+    branches: [publish/v0.3.2-once]
+    paths: [.github/workflows/publish-v032-once.yml]
+
+permissions:
+  actions: read
+  contents: write
+concurrency: pdfast-publish-v032
+
+jobs:
+  publish:
+    if: github.repository == 'onlypasha/PDFast' && github.ref == 'refs/heads/publish/v0.3.2-once'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 92c1d599a5375c05c14e6c265555f38f67d1270a
+          persist-credentials: false
+      - name: Verify artifacts and draft, publish, and recheck five public downloads
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $repo = 'onlypasha/PDFast'
+          $tag = 'v0.3.2'
+          $commit = '92c1d599a5375c05c14e6c265555f38f67d1270a'
+          $pack = '34e645a2c791f8f7cd4d8708ad244a31ef210ecc'
+          $pin = 'RWRHDwXUksEosrOhelZXGNzLcLOnzmHke5D5zVxd1u9QwGnmRLNvPL3t'
+          if ((git rev-parse HEAD) -cne $commit -or (Get-Content -Raw crates/pdf-app/src/app/update/release.pub).Trim() -cne $pin) {
+            throw 'Unexpected release source or public key'
+          }
+          $portable = 'pdfast-windows-x86_64.exe'
+          $manifest = 'pdfast-update.txt'
+          $signature = "$manifest.minisig"
+          $setup = 'PDFast-0.3.2-Windows-x64-Setup.exe'
+          $checksum = "$setup.sha256"
+          $names = @($setup,$checksum,$portable,$manifest,$signature)
+          $expected = @{
+            $portable = '53a7ed3de3999e55e158ef3525401a38514a226290c43cef0386bbb2d1914a6b'
+            $manifest = '37a3c4fc9eede575049deaf10f477c202b9c13566cfb937d900a0659fcec5af0'
+            $signature = 'ada324382dd64d58dec2a5ec6bfdaa6365663b66b49bfe923465a80446fa12fb'
+            $setup = 'b7cf44332266d48947d573143cd1dc4311ea2375df838fdb5347a818b6e9ffbc'
+          }
+          $line = "$($expected[$setup])  $setup`r`n"
+          $expected[$checksum] = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($line))).ToLowerInvariant()
+          $tmp = $env:RUNNER_TEMP
+          $stage = (New-Item -ItemType Directory -Path "$tmp\stage").FullName
+          function Assert-Run($id,$sha,$path,$branch) {
+            $r = gh api "repos/$repo/actions/runs/$id" | ConvertFrom-Json
+            if ($r.head_sha -cne $sha -or $r.conclusion -ne 'success' -or $r.event -ne 'push' -or
+                $r.path -cne ".github/workflows/$path" -or $r.head_branch -cne $branch) { throw "Unexpected run $id" }
+          }
+          function Get-TestedFiles($id,$name,$artifactId,$digest,$files) {
+            $all = gh api "repos/$repo/actions/runs/$id/artifacts" | ConvertFrom-Json
+            $a = @($all.artifacts | Where-Object name -ceq $name)
+            if ($a.Count -ne 1 -or $a[0].expired -or $a[0].id -ne $artifactId -or $a[0].digest -cne "sha256:$digest") {
+              throw "Unexpected artifact $name"
+            }
+            $folder = "$tmp\$name"
+            gh run download $id --repo $repo --name $name --dir $folder
+            foreach ($file in $files) {
+              $matchesFound = @(Get-ChildItem -LiteralPath $folder -File -Recurse -Filter $file)
+              if ($matchesFound.Count -ne 1 -or (Get-FileHash $matchesFound[0].FullName).Hash -ine $expected[$file]) {
+                throw "Artifact mismatch $file"
+              }
+              if (!(Test-Path -LiteralPath "$stage\$file")) { [IO.File]::Copy($matchesFound[0].FullName,"$stage\$file",$false) }
+            }
+          }
+          Assert-Run 50210823631 $commit 'ci.yml' 'release/v0.3.2'
+          Assert-Run 50212055239 $pack 'windows-installer.yml' 'codex/inno-setup-v032'
+          Get-TestedFiles 50210823631 'pdfast-unsigned-windows-x86_64' 17188453280 '2dccd68b16fd0b4a2a2d52a26b320d0ea150c031df769bcb7b06bcd3eb86921b' @($portable)
+          Get-TestedFiles 50212055239 'pdfast-v0.3.2-offline-signing' 17189480962 '3a306cb223f480697323471de748665b6c6818abdb49abefef5c68191f79149c' @($portable,$manifest)
+          Get-TestedFiles 50212055239 'pdfast-setup-tested' 17189920409 '19868dec54250af63b93780126d72a3501d07108b9575de52269a1a92088a20c' @($setup,$checksum)
+          # Public detached signature from the offline signer.
+          [IO.File]::WriteAllBytes("$stage\$signature",[Convert]::FromBase64String('dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIG1pbmlzaWduIHNlY3JldCBrZXkNClJVUkhEd1hVa3NFb3NsTFpOelI4UFREUEwvSytTbE1ERHpWK1RiVlphbFduaE0xNkxNNFBwamNlSDM0U1dtbWdOS0ZYTzRxYmlpejMrK3pvQWVQWCtMQ3l5VjRYSk5vQzdnbz0NCnRydXN0ZWQgY29tbWVudDogdGltZXN0YW1wOjE3OTc1NjQxOTkJZmlsZTpwZGZhc3QtdXBkYXRlLnR4dAloYXNoZWQNClNvYmdqSDU2RjZrR3BEeU5hN0pWSDM3NU5EM0lqdjBtZHo4NklSc2ZoTXkwc2xtQkxYYzhQMDVYZktPNWtKejhnUHlaZHMzWjg2WmpYeU91SzBBMEJRPT0NCg=='))
+          Invoke-WebRequest 'https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-win64.zip' -OutFile "$tmp\mini.zip" -MaximumRetryCount 3
+          if ((Get-FileHash "$tmp\mini.zip").Hash -ine 'c96dba875b7b8ad9c0e5f1341182ee1854f03f8b0315dfd7faa39a9770297bf9') { throw 'Minisign ZIP mismatch' }
+          Expand-Archive -LiteralPath "$tmp\mini.zip" -DestinationPath "$tmp\mini"
+          $mini = "$tmp\mini\minisign-win64\x86_64\minisign.exe"
+          function Assert-Downloads($dir) {
+            foreach ($name in $names) {
+              $file = Get-Item -LiteralPath "$dir\$name"
+              $hash = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+              if ($hash -cne $expected[$name]) { throw "Digest mismatch $name" }
+              Write-Output "$name $($file.Length) bytes SHA-256 $hash"
+            }
+            if ((Get-Item "$dir\$portable").Length -ne 17579520 -or [IO.File]::ReadAllText("$dir\$checksum") -cne $line) { throw 'Size or checksum mismatch' }
+            $header = [Convert]::FromBase64String([IO.File]::ReadAllLines("$dir\$signature")[1])
+            if ($header[0] -ne 0x45 -or $header[1] -ne 0x44) { throw 'Expected ED' }
+            ./tools/release/Verify-Pdfast.ps1 -Directory $dir -Version 0.3.2 -PublicKey $pin -Minisign $mini
+            Write-Output 'ED signature verified with Minisign -V -H'
+          }
+          Assert-Downloads $stage
+          if ((Get-AuthenticodeSignature "$stage\$setup").Status -ne 'NotSigned') { throw 'Unexpected installer Authenticode status' }
+          $notes = "$tmp\notes.md"
+          @'
+          PDFast v0.3.2 for Windows x64
+
+          **For most users, download PDFast-0.3.2-Windows-x64-Setup.exe.** Close PDFast first. The new Inno Setup wizard follows your Windows theme and installs for your account without admin rights. Upgrading from the v0.3.1 installer replaces the previous uninstall entry and keeps your reading history. PDFast now includes a multi-resolution Windows icon.
+
+          The installer is not Authenticode signed. Check its SHA-256 against the accompanying .sha256 file.
+
+          **Portable version** — download pdfast-windows-x86_64.exe, pdfast-update.txt and pdfast-update.txt.minisig together. The Minisign signature authenticates the portable EXE through its manifest. Confirm the public key through a trusted channel outside GitHub. Use version 0.3.2 in the [verification instructions](https://github.com/onlypasha/PDFast/blob/v0.3.2/docs/SIGNED_UPDATES.md). Migrate manually from v0.2.2 or the v0.3.0 preview.
+          '@ | Set-Content -LiteralPath $notes -Encoding utf8
+          $releases = @(gh api "repos/$repo/releases?per_page=100" --paginate --jq '.[].tag_name')
+          $refs = @(gh api "repos/$repo/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if ($releases -contains $tag -or $refs -contains "refs/tags/$tag") { throw 'Tag or release exists. Do not overwrite.' }
+          if ((gh api "repos/$repo/releases/latest" --jq '.tag_name') -cne 'v0.3.1') { throw 'Unexpected prior stable release' }
+          $files = @($names | ForEach-Object { Join-Path $stage $_ })
+          gh release create $tag @files --repo $repo --target $commit --title "PDFast $tag" --draft --notes-file $notes
+          $draft = gh release view $tag --repo $repo --json databaseId,isDraft,isPrerelease,tagName,targetCommitish,assets | ConvertFrom-Json
+          if (!$draft.isDraft -or $draft.isPrerelease -or $draft.tagName -cne $tag -or $draft.targetCommitish -cne $commit -or
+              $draft.assets.Count -ne 5 -or (Compare-Object $names $draft.assets.name -CaseSensitive)) { throw 'Unexpected draft' }
+          $preview = "$tmp\draft"
+          gh release download $tag --repo $repo --dir $preview --pattern '*'
+          Assert-Downloads $preview
+          Write-Output 'Verified draft. Publishing stable v0.3.2.'
+          gh release edit $tag --repo $repo --draft=false --latest
+          for ($attempt = 0; $attempt -lt 10; $attempt++) {
+            $live = gh api "repos/$repo/releases/latest" | ConvertFrom-Json
+            if ($live.tag_name -ceq $tag -and $live.assets.Count -eq 5) { break }
+            Start-Sleep -Seconds 3
+          }
+          if ($live.id -ne $draft.databaseId -or $live.tag_name -cne $tag -or $live.draft -or $live.prerelease -or $live.assets.Count -ne 5) { throw 'Wrong stable release' }
+          if ((gh api "repos/$repo/commits/$tag" --jq '.sha') -cne $commit) { throw 'Wrong release commit' }
+          $public = (New-Item -ItemType Directory -Path "$tmp\public").FullName
+          foreach ($name in $names) {
+            $a = @($live.assets | Where-Object name -ceq $name)
+            $url = "https://github.com/$repo/releases/download/$tag/$name"
+            if ($a.Count -ne 1 -or $a[0].state -ne 'uploaded' -or $a[0].digest -cne "sha256:$($expected[$name])" -or
+                $a[0].browser_download_url -cne $url -or $a[0].size -ne (Get-Item "$stage\$name").Length) { throw "Bad public metadata: $name" }
+            Invoke-WebRequest -Uri $url -OutFile "$public\$name" -MaximumRetryCount 3
+          }
+          Assert-Downloads $public
+          Write-Output "Verified all public assets on $($live.html_url)"
