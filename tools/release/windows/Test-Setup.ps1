@@ -77,19 +77,17 @@ function Assert-Installed {
     Write-Output "PASS: $exe SHA-256 $expected, Start Menu target, HKCU uninstall, PDF association"
 }
 function Assert-NoDowngrade {
-    # Use only in the disposable profile checked below. This generated benign
-    # assembly has the same release version, plus one in the fourth PE field.
-    # It is used as file metadata, never launched.
+    # Native resource-only PE with the same release version plus one in
+    # the fourth numeric field. Used as file metadata, never launched.
+    $fixture = Join-Path $PSScriptRoot 'newer.dll'
+    $info = (Get-Item -LiteralPath $fixture).VersionInfo
+    $fixedVersion = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
+    if ($fixedVersion -cne "$Version.1") {
+        throw "Bad test VERSIONINFO: fixed FileVersion $fixedVersion, expected $Version.1"
+    }
     $tmp = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('pdfast-version-' + [guid]::NewGuid()))).FullName
-    $fixture = Join-Path $tmp 'newer.dll'
     $backup = Join-Path $tmp 'old.exe'
     try {
-        Add-Type -OutputAssembly $fixture -TypeDefinition @"
-[assembly: System.Reflection.AssemblyFileVersion("$Version.1")]
-public class PdfastVersionMarker {}
-"@
-        $info = (Get-Item -LiteralPath $fixture).VersionInfo
-        if ($info.FileVersion -cne "$Version.1") { throw 'Bad test version resource' }
         Copy-Item -LiteralPath $exe -Destination $backup
         try {
             Copy-Item -LiteralPath $fixture -Destination $exe -Force

@@ -106,6 +106,7 @@ jobs:
           Copy-Item ./crates/pdf-core/tests/fixtures/navigation.pdf $work
           Copy-Item ./tools/release/windows/Test-Setup.ps1 $work
           Copy-Item ./tools/release/windows/Test-Wizard.ps1 $work
+          ./tools/release/windows/New-VersionFixture.ps1 -Version $env:RELEASE_VERSION -Output "$work\newer.dll"
           Invoke-WebRequest 'https://github.com/onlypasha/PDFast/releases/download/v0.3.1/PDFast-0.3.1-Windows-x64-Setup.exe' -OutFile "$work\v031.exe" -MaximumRetryCount 3
           if ((Get-FileHash "$work\v031.exe").Hash -ine '10dcbb64f2406332508819a5b6f56cf34c92674f2e7dc4239679ce205d2e17ac') { throw 'Wrong migration fixture' }
           $user = 'PDFastTester'
