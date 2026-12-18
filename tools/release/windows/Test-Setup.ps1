@@ -37,6 +37,25 @@ function Invoke-Setup([string]$File, [string]$Options = '/VERYSILENT /SUPPRESSMS
     $proc = Start-Process -FilePath $File -ArgumentList $Options -WindowStyle Hidden -PassThru -Wait
     if ($proc.ExitCode -ne 0) { throw "$File exited with $($proc.ExitCode)" }
 }
+function Assert-ShellIcon([string]$File) {
+    Add-Type -AssemblyName System.Drawing
+    $icon = [Drawing.Icon]::ExtractAssociatedIcon($File)
+    $image = $icon.ToBitmap()
+    try {
+        # Sample the upper white bar and the red field beneath it. A generic
+        # Windows document icon would still give us a non-null bitmap.
+        $white = $image.GetPixel([int]($image.Width * 0.5), [int]($image.Height * 0.27))
+        $red = $image.GetPixel([int]($image.Width * 0.5), [int]($image.Height * 0.72))
+        if ($white.R -lt 200 -or $white.G -lt 200 -or $white.B -lt 200 -or
+            $red.R -lt 200 -or $red.G -gt 120 -or $red.B -gt 120) {
+            throw "Unexpected shell icon on $File ($white, $red)"
+        }
+        Write-Output "PASS: PDFast shell icon on $File"
+    } finally {
+        $image.Dispose()
+        $icon.Dispose()
+    }
+}
 function Assert-Installed {
     if ((Get-FileHash -LiteralPath $exe).Hash -ine $expected) { throw 'Installed EXE differs' }
     if (!(Test-Path -LiteralPath $link)) { throw 'Missing Start Menu shortcut' }
@@ -61,8 +80,11 @@ try {
         if (Test-Path -LiteralPath $p) { throw "Expected clean profile, found $p" }
     }
     $before = Get-PdfChoice
+    Assert-ShellIcon $setup
     & "$PSScriptRoot\Test-Wizard.ps1" -Setup $setup
     Assert-Installed
+    Assert-ShellIcon $exe
+    Assert-ShellIcon $uninstall
     $app = Start-Process -FilePath $exe -ArgumentList ('"' + $sample + '"') -PassThru
     try {
         $limit = [DateTime]::UtcNow.AddSeconds(75)
@@ -98,7 +120,7 @@ try {
     Assert-Installed
     Invoke-Setup $uninstall
     foreach ($p in $root,$link,$key,$legacyKey) {
-        if (Test-Path -LiteralPath $p) { throw "Migration left $p" }
+        if (Test-Path -LiteralPath $p) { throw "Migration left $p. Remaining files: $((Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue).Name)" }
     }
     if ((Get-FileHash $history).Hash -ne $saved -or (Get-PdfChoice) -cne $before) {
         throw 'Migration changed history or PDF association'
