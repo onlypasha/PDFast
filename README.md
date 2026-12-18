@@ -2,9 +2,9 @@
 
 **Read up to eight PDFs offline in one window.** Zoom in on a table in an appendix, then switch back to the report. Each tab keeps its own reading position and zoom level.
 
-**[Download the PDFast v0.3.1 installer for Windows x64 (5.79 MB)](https://github.com/onlypasha/PDFast/releases/download/v0.3.1/PDFast-0.3.1-Windows-x64-Setup.exe)**
+**[Download the PDFast v0.3.2 installer for Windows x64 (8.67 MB)](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/PDFast-0.3.2-Windows-x64-Setup.exe)**
 
-[Installer SHA-256](https://github.com/onlypasha/PDFast/releases/download/v0.3.1/PDFast-0.3.1-Windows-x64-Setup.exe.sha256) · [Portable version](#portable-version) · [Release notes](https://github.com/onlypasha/PDFast/releases/tag/v0.3.1)
+[Installer SHA-256](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/PDFast-0.3.2-Windows-x64-Setup.exe.sha256) · [Portable version](#portable-version) · [Release notes](https://github.com/onlypasha/PDFast/releases/tag/v0.3.2)
 
 ## Install on Windows x64
 
@@ -13,20 +13,20 @@ Setup installs PDFast for your account in `%LOCALAPPDATA%\Programs\PDFast`. It a
 The installer has **no Windows Authenticode signature**. Run this command in PowerShell from your download folder. Compare the full hash with the installer checksum above. If they differ, stop.
 
 ```powershell
-Get-FileHash .\PDFast-0.3.1-Windows-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\PDFast-0.3.2-Windows-x64-Setup.exe -Algorithm SHA256
 ```
 
 Close PDFast before running Setup. Open **PDFast** from the Start Menu, then drag a PDF into the window. Uninstalling leaves your profile and reading history in place.
 
 ## Portable version
 
-[Download the portable EXE for Windows x64](https://github.com/onlypasha/PDFast/releases/download/v0.3.1/pdfast-windows-x86_64.exe) · [Manifest](https://github.com/onlypasha/PDFast/releases/download/v0.3.1/pdfast-update.txt) · [Minisign signature](https://github.com/onlypasha/PDFast/releases/download/v0.3.1/pdfast-update.txt.minisig)
+[Download the portable EXE for Windows x64](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/pdfast-windows-x86_64.exe) · [Manifest](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/pdfast-update.txt) · [Minisign signature](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/pdfast-update.txt.minisig)
 
 The portable EXE is identical to the one Setup installs. After verification, you can run it directly from a folder of your choice.
 
 1. Save all three files above in an empty folder.
 2. Confirm the version and the full Ed25519 public key with the publisher through a trusted channel outside GitHub.
-3. Follow the [PowerShell 7 verification guide (in Indonesian)](docs/SIGNED_UPDATES.md) before running the EXE. Verify the manifest’s Minisign signature and check the EXE’s size and SHA-256 against the manifest.
+3. Follow the [PowerShell 7 verification guide (in Indonesian)](docs/SIGNED_UPDATES.md) before running the EXE. Set `$v` to `'0.3.2'` in the PowerShell example. Verify the manifest’s Minisign signature and check the EXE’s size and SHA-256 against the manifest.
 
 Minisign covers the portable EXE through the signed manifest. It does not authenticate the installer.
 
