@@ -1,45 +1,60 @@
 # PDFast
 
-**Read up to eight PDFs offline in one window.** Zoom in on a table in an appendix, then switch back to the report. Each tab keeps its own reading position and zoom level.
+Offline PDF reader for Windows x64, built in Rust.
 
-**[Recommended: verify and run the portable Windows x64 release](#portable-version)** · [Release notes](https://github.com/onlypasha/PDFast/releases/tag/v0.3.2)
+**Read up to eight PDFs in one window.** Zoom in on a table in an appendix, switch back to the report, and pick up at the exact scroll offset and zoom level you left. On Windows, each loaded PDF runs in its own AppContainer worker process with no extra capabilities.
+
+**[Download & verify portable v0.3.2 (recommended)](#portable-version)** · [Release notes](https://github.com/onlypasha/PDFast/releases/tag/v0.3.2) · [Test results](#test-results-and-recent-main-updates) · [Build from source](#build-from-source)
 
 ## Portable version
 
 [Download PDFast v0.3.2 for Windows x64](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/pdfast-windows-x86_64.exe) · [Manifest](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/pdfast-update.txt) · [Minisign signature](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/pdfast-update.txt.minisig)
 
-You can authenticate the portable EXE before running it, without installing PDFast.
+Authenticate the portable executable before you run it. No installation is required.
 
 1. Save all three files above in an empty folder.
 2. Confirm the version and the full Ed25519 public key with the publisher through a trusted channel outside GitHub.
-3. Follow the [PowerShell 7 verification guide (in Indonesian)](docs/SIGNED_UPDATES.md). Use `'0.3.2'` for `$v`. Verify the manifest’s signature, then ensure the executable matches the signed size and SHA-256. Stop if either check fails.
-4. Run the verified executable from a folder of your choice.
+3. Follow the [PowerShell 7 verification guide (in Indonesian)](docs/SIGNED_UPDATES.md). Use `'0.3.2'` for `$v`. Verify the manifest signature, then confirm the executable matches the signed size and SHA-256. Stop if either check fails.
+4. Run the verified executable from any folder you choose.
 
-**Upgrading from v0.2.2 or the v0.3.0 preview requires a one-time manual migration.** Close PDFast and back up the old EXE. Skip the old update button and keep the same profile to preserve your reading positions.
+**Upgrading from v0.2.2 or the v0.3.0 preview requires a one-time manual migration.** Close PDFast and back up the old executable. Skip the old update button and keep the same profile folder to preserve your reading positions.
 
 ## Optional Windows installer (unsigned)
 
-The [v0.3.2 Setup EXE](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/PDFast-0.3.2-Windows-x64-Setup.exe) has **no Authenticode signature** and is **not** covered by the portable release’s Minisign manifest. Its [SHA-256 checksum](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/PDFast-0.3.2-Windows-x64-Setup.exe.sha256) is published alongside it: this can catch corruption, but cannot independently authenticate the installer’s publisher. If you need verification before running software, choose the portable release above, not Setup.
+The [v0.3.2 Setup EXE](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/PDFast-0.3.2-Windows-x64-Setup.exe) has **no Authenticode signature** and is **not** covered by the portable release's Minisign manifest. Its [SHA-256 checksum](https://github.com/onlypasha/PDFast/releases/download/v0.3.2/PDFast-0.3.2-Windows-x64-Setup.exe.sha256) detects file corruption, yet cannot independently verify the publisher. If you need publisher authentication before running software, use the portable release above.
 
-Setup is for users who want a Start Menu shortcut and an entry in **Settings → Apps**. It installs offline in `%LOCALAPPDATA%\Programs\PDFast` without administrator access and does not change the default PDF reader. Close PDFast before installation. Do not rerun the published v0.3.2 installer over a newer app. Uninstalling leaves your profile and reading history in place.
+Setup is for users who want a Start Menu shortcut and an entry in **Settings → Apps**. It installs offline into `%LOCALAPPDATA%\Programs\PDFast` without administrator access and leaves your default PDF reader unchanged. Close PDFast before installing. Do not rerun the published v0.3.2 installer over a newer version of the app. Uninstalling leaves your profile and reading history on disk.
 
 ## Reading and printing
 
-Drop several PDFs into the window or choose **File → Open PDF…**. Press `F4` to browse thumbnails in **Pages** or jump to a chapter in **Contents**. Use `Ctrl+F` to find a phrase even when it spans two lines on the same page. Image-only scans need OCR in another application before you can search them.
+Drop several PDFs onto the window or select **File → Open PDF…**. Press `F4` to browse thumbnails in **Pages** or jump to a section in **Contents**. Use `Ctrl+F` to search phrases that wrap across two lines on the same page. Image-only scans require OCR in another app before search can index them.
 
-Each tab has its own zoom, rotation, and color filter. On Windows, PDFast prints in the document’s original colors and respects the tab’s rotation. **Sepia** and **Dark** filters and search highlights stay on screen.
+Each tab stores its own zoom, rotation, and color filter. On Windows, PDFast prints in the document's original colors and preserves tab rotation. **Sepia** and **Dark** filters and search highlights remain on screen only.
 
-Choose **File → Recent Files** to pick up where you left off in any of your last 10 documents. On Windows, PDFast stores file history and reading positions in `%LOCALAPPDATA%\PDFast\history.tsv` by default. Choose **Clear Recent Files** in that menu to remove both. PDFast never saves document passwords to disk.
+Choose **File → Recent Files** to reopen any of your last 10 documents where you left off. On Windows, PDFast writes file history and reading positions to `%LOCALAPPDATA%\PDFast\history.tsv` by default. Choose **Clear Recent Files** in that menu to delete both. Document passwords are never written to disk.
 
-## Privacy and updates
+## Privacy, isolation, and updates
 
-PDFast processes documents on your computer and sends no application telemetry. On Windows, a separate process parses and renders PDFs inside an AppContainer. The main process retains your user permissions. Read about [security limits and vulnerability reporting](SECURITY.md).
+PDFast processes documents locally and sends no application telemetry. On Windows, a separate process parses and renders each PDF inside an AppContainer sandbox. The main UI process retains your user account permissions. Review [security limits and vulnerability reporting](SECURITY.md) before opening untrusted attachments.
 
-On Windows x64, builds with an embedded public key check GitHub at startup and every 24 hours. These requests exclude file paths, reading history, and PDF contents. PDFast verifies the manifest signature before offering **Update & Restart**. Set `PDFAST_NO_UPDATE_CHECK=1` before launch to disable automatic checks. You can still use **File → Check for Updates**.
+On Unix (`main`), workers set the core dump size limit to zero before reading IPC, and Linux workers also enable `PR_SET_DUMPABLE=0` and `no_new_privs`. Unix workers still run with your user account permissions and do not yet restrict filesystem or network access.
 
-## Windows test results for v0.3.0
+On Windows x64, builds compiled with an embedded public key check GitHub at startup and every 24 hours. Those requests exclude file paths, reading history, and PDF contents. PDFast verifies the Minisign signature on the manifest before offering **Update & Restart**. Set `PDFAST_NO_UPDATE_CHECK=1` before launch to disable automatic checks. Manual checks remain available under **File → Check for Updates**.
 
-In a [local test](docs/PERFORMANCE_030.md), PDFast opened 109 public PDFs and rendered every sampled page in 108 of them. One scan exceeded the pixel limit. With eight tabs of synthetic documents, combined private memory peaked at **43.12 MB for text** and **59.50 MB for scans**. The Remote Display tests did not establish a steady 60 FPS. Print tests covered rasterization only.
+## Test results and recent `main` updates
+
+### Measured Windows results for v0.3.0
+
+In a [local Windows benchmark](docs/PERFORMANCE_030.md) (Intel Iris Xe, DX12, Remote Display 32 Hz), v0.3.0 opened 109 public PDFs and rendered every sampled page in 108 of them. One scan (the 1930 IRS Form 1040, 3,592 × 6,130 px) exceeded the previous 16 MP image limit. Across eight tabs of synthetic documents, combined private memory peaked at **43.12 MB for text** and **59.50 MB for scans** (1 MB = 1,000,000 bytes). Remote Display tests did not establish a steady 60 FPS. Print tests covered rasterization only.
+
+### Changes on `main` after v0.3.2
+
+The current `main` branch includes the following unreleased improvements:
+
+- **Streaming 1-bit CCITT decode up to 48 MP.** Decodes bilevel scans row by row without allocating a full `src_w × src_h` buffer and stops once past the requested output tile. In local public corpus testing, PDFast now passes **109/109** PDFs, including the 1930 IRS Form 1040 (~22 MP).
+- **Streaming print (`Request::PrintPage`).** Streams print pages through the worker protocol instead of buffering the full page payload up front.
+- **DX12 GPU upload and memory updates.** Adds a shared dynamic uniform buffer, bucketed texture reuse, reduced Windows font duplication, and tighter worker scratch buffers. Memory and frame-rate benchmarks have **not** been re-measured on `main` yet, so the v0.3.0 numbers above remain the latest published measurements.
+- **Unix worker hardening.** Disables core dumps on Unix workers and enforces `PR_SET_DUMPABLE=0` and `no_new_privs` on Linux before parsing begins.
 
 [Shortcuts and menus](#shortcuts-and-menus) · [Build from source](#build-from-source) · [Contributing](CONTRIBUTING.md) · [Apache License 2.0](LICENSE)
 
@@ -73,7 +88,7 @@ On macOS, use `Command` for document shortcuts.
 
 ## Build from source
 
-Use stable Rust and a linker for your platform. On Windows, use MSVC and Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. Linux and macOS support is experimental.
+Use stable Rust and a linker for your platform. On Windows, install MSVC and Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. Linux and macOS support is experimental.
 
 ```powershell
 cargo build --release --locked --bin pdfast
