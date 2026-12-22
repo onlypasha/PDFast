@@ -71,6 +71,12 @@ enum Metadata {
 enum Request {
     Render(Tile),
     Display(Tile),
+    PrintPage {
+        page: usize,
+        turns: u8,
+        full: [u32; 2],
+        band_rows: u32,
+    },
     Text(usize),
     Outline,
     Search(String, usize),
@@ -107,6 +113,7 @@ fn recv<T: DeserializeOwned>(input: &mut impl Read, limit: usize) -> io::Result<
 #[cfg(unix)]
 fn harden_unix_worker() -> io::Result<()> {
     rlimit::Resource::CORE.set(0, 0)?;
+    rlimit::Resource::FSIZE.set(0, 0)?;
     #[cfg(target_os = "linux")]
     {
         rustix::thread::set_no_new_privs(true)?;
@@ -180,6 +187,7 @@ fn serve() -> io::Result<()> {
         MAX_REPLY,
     )?;
     let mut pixels = Vec::new();
+    let mut scratch = pdf_core::pixels::Scratch::default();
     loop {
         let request: Request = recv(&mut input, MAX_REQUEST)?;
         match request {
@@ -198,7 +206,11 @@ fn serve() -> io::Result<()> {
                     if doc.render_into(tile, &mut pixels).is_some() {
                         output.write_all(&[1])?;
                         if matches!(request, Request::Display(_)) {
-                            let encoding = pdf_core::pixels::compact(&mut pixels, tile.size);
+                            let encoding = pdf_core::pixels::compact_with(
+                                &mut scratch,
+                                &mut pixels,
+                                tile.size,
+                            );
                             output.write_all(&encoding.tag().to_le_bytes())?;
                             let bytes = encoding.bytes(tile.size).ok_or_else(invalid)?;
                             output.write_all(&pixels[..bytes])?;
@@ -212,8 +224,43 @@ fn serve() -> io::Result<()> {
                 output.flush()?;
                 // Don't retain a large print batch or high-DPI preview for
                 // the entire time the user reads a page.
-                if pixels.capacity() > 3 * MIB {
+                if pixels.capacity() > MIB {
                     pixels = Vec::new();
+                }
+            }
+            Request::PrintPage {
+                page,
+                turns,
+                full,
+                band_rows,
+            } => {
+                let mut sent_any = false;
+                let mut io_err = None;
+                let result = doc.render_print_bands(page, turns, full, band_rows, |_, band| {
+                    sent_any = true;
+                    if let Err(err) = output
+                        .write_all(&[1])
+                        .and_then(|()| output.write_all(band))
+                        .and_then(|()| output.flush())
+                    {
+                        io_err = Some(err);
+                        return false;
+                    }
+                    let mut ack = [0];
+                    match input.read_exact(&mut ack) {
+                        Ok(()) => ack[0] == 1,
+                        Err(err) => {
+                            io_err = Some(err);
+                            false
+                        }
+                    }
+                });
+                if let Some(err) = io_err {
+                    return Err(err);
+                }
+                if result.is_none() && !sent_any {
+                    output.write_all(&[0])?;
+                    output.flush()?;
                 }
             }
             Request::Text(page) => send(&mut output, &doc.unindexed_text(page), MAX_REPLY)?,
@@ -252,6 +299,7 @@ impl Session {
         let mut child = pdf_windows::sandbox::spawn(exe, permit.0)?;
         #[cfg(not(windows))]
         let mut child = Command::new(exe)
+            .env_clear()
             .arg(FLAG)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -440,6 +488,77 @@ impl Document {
                 _ => Err(invalid()),
             }
         })?
+    }
+    pub fn print_bands(
+        &self,
+        page: usize,
+        turns: u8,
+        full: [u32; 2],
+        band_rows: u32,
+        mut on_band: impl FnMut(u32, &mut [u8]) -> bool,
+    ) -> Option<()> {
+        if page >= self.sizes.len()
+            || turns >= 4
+            || !(1..=MAX_BITMAP_SIDE).contains(&full[0])
+            || !(1..=MAX_BITMAP_SIDE).contains(&full[1])
+            || band_rows == 0
+            || !fits_bitmap([full[0], band_rows.min(full[1])])
+        {
+            return None;
+        }
+        let mut guard = self.session.lock().ok()?;
+        let session = guard.as_mut()?;
+        let result = (|| -> io::Result<Option<()>> {
+            let req = Request::PrintPage {
+                page,
+                turns,
+                full,
+                band_rows,
+            };
+            session.timer.send(true).map_err(|_| invalid())?;
+            send(&mut session.output, &req, MAX_REQUEST)?;
+            let stride = full[0] as usize * 4;
+            let mut buf = vec![0u8; stride * band_rows.min(full[1]) as usize];
+            let mut first = true;
+            for y in (0..full[1]).step_by(band_rows as usize) {
+                if !first {
+                    session.timer.send(true).map_err(|_| invalid())?;
+                }
+                let mut status = [0];
+                session.input.read_exact(&mut status)?;
+                if status[0] == 0 {
+                    session.timer.send(false).map_err(|_| invalid())?;
+                    return if first { Ok(None) } else { Err(invalid()) };
+                }
+                if status[0] != 1 {
+                    return Err(invalid());
+                }
+                first = false;
+                let rows = band_rows.min(full[1] - y);
+                let len = stride * rows as usize;
+                session.input.read_exact(&mut buf[..len])?;
+                // Disarm watchdog while invoking slow printer callback.
+                session.timer.send(false).map_err(|_| invalid())?;
+                let cont = on_band(y, &mut buf[..len]);
+                session.output.write_all(&[u8::from(cont)])?;
+                session.output.flush()?;
+                if !cont {
+                    return Ok(Some(()));
+                }
+            }
+            if first {
+                session.timer.send(false).map_err(|_| invalid())?;
+            }
+            Ok(Some(()))
+        })();
+        match result {
+            Ok(reply) => reply,
+            Err(_) => {
+                self.stopped.store(true, Ordering::Release);
+                *guard = None;
+                None
+            }
+        }
     }
     pub fn page_text(&self, page: usize) -> PageText {
         let mut text: PageText = self

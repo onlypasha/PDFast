@@ -38,6 +38,7 @@ impl Palette {
 
 pub fn setup(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
+    let mut loaded_ui = false;
     for (name, path) in [
         ("UI", "C:/Windows/Fonts/segoeui.ttf"),
         ("Semibold", "C:/Windows/Fonts/seguisb.ttf"),
@@ -56,6 +57,9 @@ pub fn setup(ctx: &Context) {
         if cfg!(windows)
             && let Ok(data) = std::fs::read(path)
         {
+            if name == "UI" {
+                loaded_ui = true;
+            }
             fonts
                 .font_data
                 .insert(name.into(), FontData::from_owned(data).into());
@@ -64,6 +68,25 @@ pub fn setup(ctx: &Context) {
                 .get_mut(&family)
                 .unwrap()
                 .insert(0, name.into());
+        }
+    }
+    #[cfg(windows)]
+    if loaded_ui {
+        for unused in [
+            "Ubuntu-Light",
+            "Hack",
+            "NotoEmoji-Regular",
+            "emoji-icon-font",
+        ] {
+            fonts.font_data.remove(unused);
+            for list in fonts.families.values_mut() {
+                list.retain(|f| f != unused);
+            }
+        }
+        if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace)
+            && mono.is_empty()
+        {
+            mono.push("UI".into());
         }
     }
     ctx.set_fonts(fonts);

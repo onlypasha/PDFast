@@ -48,6 +48,23 @@ fn process_returns_same_pixels_text_and_local_bookmarks() {
     assert_eq!(doc.outline()[1].page, Some(1));
     assert!(!doc.failed());
 }
+
+#[test]
+fn print_bands_cancel_mid_page_keeps_worker_healthy() {
+    let doc = open("navigation.pdf", "").unwrap();
+    let mut seen = 0;
+    let res = doc.print_bands(0, 0, [612, 792], 128, |y, band| {
+        assert_eq!(y, 0);
+        assert_eq!(band.len(), 612 * 128 * 4);
+        seen += 1;
+        false
+    });
+    assert_eq!(res, Some(()));
+    assert_eq!(seen, 1);
+    assert!(!doc.failed());
+    assert_eq!(doc.page_text(0).text, "Alpha Beta 1\nSecond line");
+    assert!(!doc.failed());
+}
 #[test]
 fn private_password_pipe_and_failed_document_do_not_affect_another_tab() {
     let healthy = open("navigation.pdf", "").unwrap();
@@ -125,9 +142,6 @@ fn public_corpus() {
         .skip(1)
     {
         let file = row.split(',').next().unwrap().trim_matches('"');
-        // The pinned 1930 form contains 1-bit CCITT images over 21 MP
-        // on every page. Require a clean refusal, never a worker exit.
-        let oversized = file == "f1040--1930.pdf";
         let (mut count, mut sampled, mut chars) = (0, 0, 0);
         let outcome = (|| {
             let doc = isolated::Document::open_in(&exe, &root.join("real").join(file), "")
@@ -150,18 +164,7 @@ fn public_corpus() {
                     turns: 0,
                     filter: Filter::Original,
                 };
-                let result = doc.display(tile);
-                if oversized {
-                    if result.is_some() || doc.failed() {
-                        return Err("unexpected image limit behavior");
-                    }
-                    let _ = doc.outline();
-                    if doc.failed() {
-                        return Err("worker stopped after rejection");
-                    }
-                    continue;
-                }
-                let (_, pixels) = result.ok_or("render")?;
+                let (_, pixels) = doc.display(tile).ok_or("render")?;
                 if pixels.is_empty() || doc.failed() {
                     return Err("pixels");
                 }
@@ -173,9 +176,7 @@ fn public_corpus() {
         writeln!(
             results,
             "{file},{count},{sampled},{chars},{}",
-            outcome
-                .err()
-                .unwrap_or(if oversized { "image_limit" } else { "ok" })
+            outcome.err().unwrap_or("ok")
         )
         .unwrap();
     }

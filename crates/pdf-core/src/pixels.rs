@@ -130,9 +130,20 @@ fn blocks(out: &mut [u8], ids: &[u16], colors: &[[u8; 4]], [w, h]: [u32; 2]) -> 
     Some(Encoding::Blocks((end / 1024) as u16))
 }
 
+#[derive(Default)]
+pub struct Scratch {
+    slots: Vec<u16>,
+    palette: Vec<[u8; 4]>,
+    ids: Vec<u16>,
+}
+
 /// The encoder never rounds colors. If a palette is unsuitable the caller
 /// sends the original slice, untouched. Output is stored in the same buffer.
 pub fn compact(pixels: &mut [u8], size: [u32; 2]) -> Encoding {
+    compact_with(&mut Scratch::default(), pixels, size)
+}
+
+pub fn compact_with(scratch: &mut Scratch, pixels: &mut [u8], size: [u32; 2]) -> Encoding {
     if Encoding::Rgba.bytes(size) != Some(pixels.len()) {
         return Encoding::Rgba;
     }
@@ -156,9 +167,19 @@ pub fn compact(pixels: &mut [u8], size: [u32; 2]) -> Encoding {
     }
     // Bound both table size and probes per pixel. Fall back on collisions,
     // noisy photos or transparency. Never grow an attacker-controlled map.
-    let mut slots = vec![u16::MAX; 32768];
-    let mut palette = Vec::<[u8; 4]>::with_capacity(256);
-    let mut ids = Vec::<u16>::with_capacity(count);
+    if scratch.slots.len() != 32768 {
+        scratch.slots.resize(32768, u16::MAX);
+    } else {
+        scratch.slots.fill(u16::MAX);
+    }
+    scratch.palette.clear();
+    scratch.ids.clear();
+    if scratch.ids.capacity() * size_of::<u16>() > 512 * 1024
+        && count * size_of::<u16>() <= 512 * 1024
+    {
+        scratch.ids = Vec::new();
+    }
+    scratch.ids.reserve(count);
     let mut last = None;
     for &c in colors {
         if c[3] != 255 {
@@ -167,21 +188,21 @@ pub fn compact(pixels: &mut [u8], size: [u32; 2]) -> Encoding {
         if let Some((prev, id)) = last
             && prev == c
         {
-            ids.push(id);
+            scratch.ids.push(id);
             continue;
         }
         let hash = (u32::from_le_bytes(c).wrapping_mul(0x9e3779b1) >> 17) as usize;
         let mut id = u16::MAX;
         for j in 0..24 {
-            let slot = &mut slots[(hash + j) & 32767];
+            let slot = &mut scratch.slots[(hash + j) & 32767];
             if *slot == u16::MAX {
-                if palette.len() >= MAX_COLORS {
+                if scratch.palette.len() >= MAX_COLORS {
                     return Encoding::Rgba;
                 }
-                *slot = palette.len() as u16;
-                palette.push(c);
+                *slot = scratch.palette.len() as u16;
+                scratch.palette.push(c);
             }
-            if palette[*slot as usize] == c {
+            if scratch.palette[*slot as usize] == c {
                 id = *slot;
                 break;
             }
@@ -189,29 +210,34 @@ pub fn compact(pixels: &mut [u8], size: [u32; 2]) -> Encoding {
         if id == u16::MAX {
             return Encoding::Rgba;
         }
-        ids.push(id);
+        scratch.ids.push(id);
         last = Some((c, id));
     }
-    let enc = Encoding::Indexed(palette.len() as u16);
+    let enc = Encoding::Indexed(scratch.palette.len() as u16);
     let Some(len) = enc.bytes(size) else {
         return Encoding::Rgba;
     };
     let n = count * enc.stride();
     if enc.stride() == 2
-        && let Some(packed) = blocks(pixels, &ids, &palette, size)
+        && let Some(packed) = blocks(pixels, &scratch.ids, &scratch.palette, size)
     {
         return packed;
     }
     if enc.stride() == 1 {
-        for (p, id) in pixels[..n].iter_mut().zip(ids) {
+        for (p, &id) in pixels[..n].iter_mut().zip(&scratch.ids) {
             *p = id as u8;
         }
     } else {
-        for (p, id) in pixels[..n].as_chunks_mut::<2>().0.iter_mut().zip(ids) {
+        for (p, &id) in pixels[..n]
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(&scratch.ids)
+        {
             *p = id.to_le_bytes();
         }
     }
-    let table = palette.as_flattened();
+    let table = scratch.palette.as_flattened();
     pixels[n..n + table.len()].copy_from_slice(table);
     pixels[n + table.len()..len].fill(0);
     enc

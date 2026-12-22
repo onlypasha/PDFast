@@ -13,6 +13,8 @@ pub const MAX_BITMAP_SIDE: u32 = 4096;
 pub const MAX_PIXELS: u64 = 4 * 1024 * 1024;
 pub const MAX_IMAGE_SIDE: u32 = 8192;
 pub const MAX_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
+pub const MAX_BILEVEL_SIDE: u32 = 12_288;
+pub const MAX_BILEVEL_PIXELS: u64 = 48 * 1024 * 1024;
 pub const MAX_TEXT: usize = 65536;
 pub const MAX_HITS: usize = 25000;
 pub const MAX_COPY: usize = 4 * 1024 * 1024;
@@ -28,6 +30,12 @@ pub fn image_pixels(w: u32, h: u32) -> Option<u64> {
         .then_some(area)
 }
 
+pub fn bilevel_image_pixels(w: u32, h: u32) -> Option<u64> {
+    let area = u64::from(w) * u64::from(h);
+    (w <= MAX_BILEVEL_SIDE && h <= MAX_BILEVEL_SIDE && (1..=MAX_BILEVEL_PIXELS).contains(&area))
+        .then_some(area)
+}
+
 // Inspect objects through Hayro so indirect references, inherited resources and
 // escaped names have the same meaning as in the interpreter. The process limit
 // also applies to parsing itself and codecs without a bounded streaming API.
@@ -37,6 +45,7 @@ struct Budget {
     content: u64,
     inflated: u64,
     ancestors: Vec<ObjectIdentifier>,
+    streamable_ccitt: Option<ObjectIdentifier>,
 }
 impl Budget {
     fn objects(&mut self, dict: &Dict<'_>, depth: usize) -> Option<()> {
@@ -71,8 +80,16 @@ impl Budget {
             .get::<Name<'_>>(b"Subtype")
             .is_some_and(|name| name.as_str() == "Image");
         if image {
-            let pixels = image_pixels(dict.get::<u32>(b"Width")?, dict.get::<u32>(b"Height")?)?;
-            self.pixels = self.pixels.checked_sub(pixels)?;
+            let w = dict.get::<u32>(b"Width")?;
+            let h = dict.get::<u32>(b"Height")?;
+            let pixels = if self.streamable_ccitt == Some(stream.obj_id()) {
+                bilevel_image_pixels(w, h)?
+            } else {
+                let p = image_pixels(w, h)?;
+                self.pixels = self.pixels.checked_sub(p)?;
+                p
+            };
+            let _ = pixels;
             for key in [b"SMask".as_slice(), b"Mask"] {
                 if let Some(id) = dict.get_ref(key)
                     && self.ancestors.contains(&id.into())
@@ -128,12 +145,14 @@ impl Budget {
 }
 
 pub(crate) fn check_page(page: &Page<'_>) -> Option<()> {
+    let streamable_ccitt = crate::ccitt::streamable_page_image(page).map(|s| s.obj_id);
     let mut budget = Budget {
         streams: MAX_PAGE_STREAMS,
         pixels: MAX_DRAW_PIXELS,
         content: MAX_CONTENT,
         inflated: MAX_INFLATED,
         ancestors: Vec::new(),
+        streamable_ccitt,
     };
     let raw = page.raw();
     if let Some(content) = raw.get::<Stream<'_>>(b"Contents") {

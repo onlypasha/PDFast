@@ -95,3 +95,45 @@ fn invalid_ranges_and_bitmap_arithmetic_fail_closed() {
     assert!(doc.selection(last, last).is_none());
     assert!(doc.search(&"x".repeat(1025), || false).incomplete);
 }
+
+#[test]
+fn bilevel_ccitt_limits_reject_unsafe_or_oversized_images() {
+    assert_eq!(bilevel_image_pixels(8192, 6144), Some(MAX_BILEVEL_PIXELS));
+    for (w, h) in [(0, 1), (12_289, 1), (8192, 6145), (u32::MAX, u32::MAX)] {
+        assert!(bilevel_image_pixels(w, h).is_none());
+    }
+    // Non-CCITT > 16.78 MP stays rejected.
+    let big_flate = document(
+        "/Subtype /Image /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Width 4097 /Height 4096",
+        "",
+    );
+    assert!(!big_flate.permitted(0));
+
+    // CCITT > 48 MP stays rejected.
+    let huge_ccitt = document(
+        "/Subtype /Image /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8192 >> /Width 8192 /Height 6145",
+        "",
+    );
+    assert!(!huge_ccitt.permitted(0));
+
+    // CCITT side > 12288 stays rejected.
+    let wide_ccitt = document(
+        "/Subtype /Image /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 12289 >> /Width 12289 /Height 10",
+        "",
+    );
+    assert!(!wide_ccitt.permitted(0));
+
+    // CCITT 22 MP with SMask stays rejected.
+    let smask_ccitt = document(
+        "/Subtype /Image /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 4400 >> /Width 4400 /Height 5000 /SMask 5 0 R",
+        "",
+    );
+    assert!(!smask_ccitt.permitted(0));
+
+    // Corrupt CCITT 22 MP fails cleanly without panic.
+    let corrupt_ccitt = document(
+        "/Subtype /Image /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 4400 >> /Width 4400 /Height 5000",
+        "",
+    );
+    assert!(corrupt_ccitt.render(tile(0)).is_none());
+}

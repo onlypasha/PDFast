@@ -2611,6 +2611,7 @@ version = "0.3.2"
 dependencies = [
  "flate2",
  "hayro",
+ "hayro-ccitt",
  "rstar",
  "serde",
  "zune-jpeg",

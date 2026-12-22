@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod ccitt;
 mod document;
 mod jpeg;
 mod outline;

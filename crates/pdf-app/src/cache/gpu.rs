@@ -3,23 +3,149 @@ use eframe::{
     egui_wgpu::{Callback, CallbackResources, CallbackTrait, ScreenDescriptor},
 };
 use pdf_core::pixels::Encoding;
-use std::sync::Arc;
+use std::{
+    num::NonZeroU64,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+};
+
+const PARAMS_SIZE: u64 = 32;
+const INITIAL_UNIFORM_SLOTS: usize = 64;
+
+pub fn format_for(enc: Encoding) -> wgpu::TextureFormat {
+    match enc.stride() {
+        1 => wgpu::TextureFormat::R8Uint,
+        2 => wgpu::TextureFormat::R16Uint,
+        _ => wgpu::TextureFormat::Rgba8Uint,
+    }
+}
+
+pub fn texture_dims(
+    size: [u32; 2],
+    enc: Encoding,
+    data_len: usize,
+) -> (u32, u32, u32, wgpu::TextureFormat) {
+    let width = enc.width(size[0]);
+    let pitch = width * enc.stride() as u32;
+    let needed_height = data_len as u32 / pitch;
+    let alloc_height = match enc {
+        Encoding::Indexed(_) | Encoding::Blocks(_) => needed_height.next_multiple_of(64).min(4096),
+        _ => needed_height,
+    };
+    (width, needed_height, alloc_height, format_for(enc))
+}
+
+struct FrameUniforms {
+    layout: wgpu::BindGroupLayout,
+    stride: u32,
+    capacity: usize,
+    buffer: wgpu::Buffer,
+    group: wgpu::BindGroup,
+    staged: Vec<u8>,
+    last_uploaded: Vec<u8>,
+    count: usize,
+    flushed: bool,
+}
+
+impl FrameUniforms {
+    fn new(device: &wgpu::Device, layout: wgpu::BindGroupLayout) -> Self {
+        let stride = device
+            .limits()
+            .min_uniform_buffer_offset_alignment
+            .max(PARAMS_SIZE as u32);
+        let capacity = INITIAL_UNIFORM_SLOTS;
+        let (buffer, group) = Self::allocate(device, &layout, stride, capacity);
+        Self {
+            layout,
+            stride,
+            capacity,
+            buffer,
+            group,
+            staged: Vec::new(),
+            last_uploaded: Vec::new(),
+            count: 0,
+            flushed: false,
+        }
+    }
+
+    fn allocate(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        stride: u32,
+        capacity: usize,
+    ) -> (wgpu::Buffer, wgpu::BindGroup) {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("PDF frame uniforms"),
+            size: capacity as u64 * stride as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("PDF frame uniforms binding"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &buffer,
+                    offset: 0,
+                    size: NonZeroU64::new(PARAMS_SIZE),
+                }),
+            }],
+        });
+        (buffer, group)
+    }
+}
 
 pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    texture_layout: wgpu::BindGroupLayout,
+    uniform_layout: wgpu::BindGroupLayout,
     srgb: bool,
 }
 impl Gpu {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat) -> Self {
+        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("PDF texture layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("PDF uniform layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: NonZeroU64::new(PARAMS_SIZE),
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("PDF tile layout"),
+            bind_group_layouts: &[&texture_layout, &uniform_layout],
+            push_constant_ranges: &[],
+        });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("PDF tile shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("packed.wgsl").into()),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("PDF tile"),
-            layout: None,
+            layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs"),
@@ -46,6 +172,8 @@ impl Gpu {
             device: device.clone(),
             queue: queue.clone(),
             pipeline,
+            texture_layout,
+            uniform_layout,
             srgb: target.is_srgb(),
         }
     }
@@ -56,27 +184,24 @@ impl Gpu {
         data: &[u8],
         reuse: Option<Arc<Image>>,
     ) -> Arc<Image> {
-        let width = enc.width(size[0]);
+        let (width, needed_height, alloc_height, format) = texture_dims(size, enc, data.len());
         let pitch = width * enc.stride() as u32;
-        let height = data.len() as u32 / pitch;
-        let format = match enc.stride() {
-            1 => wgpu::TextureFormat::R8Uint,
-            2 => wgpu::TextureFormat::R16Uint,
-            _ => wgpu::TextureFormat::Rgba8Uint,
-        };
-        let extent = wgpu::Extent3d {
+        let alloc_extent = wgpu::Extent3d {
             width,
-            height,
+            height: alloc_height,
+            depth_or_array_layers: 1,
+        };
+        let write_extent = wgpu::Extent3d {
+            width,
+            height: needed_height,
             depth_or_array_layers: 1,
         };
         let image = reuse
-            .filter(|v| {
-                v.texture.size() == extent && v.texture.format() == format && v.size == size
-            })
+            .filter(|v| v.reusable_for(width, needed_height, alloc_height, format))
             .unwrap_or_else(|| {
                 let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("PDF pixels"),
-                    size: extent,
+                    size: alloc_extent,
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
@@ -84,33 +209,21 @@ impl Gpu {
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     view_formats: &[],
                 });
-                let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("PDF rect"),
-                    size: 32,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
                 let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("PDF binding"),
-                    layout: &self.pipeline.get_bind_group_layout(0),
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(
-                                &texture.create_view(&Default::default()),
-                            ),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: uniform.as_entire_binding(),
-                        },
-                    ],
+                    layout: &self.texture_layout,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(
+                            &texture.create_view(&Default::default()),
+                        ),
+                    }],
                 });
                 Arc::new(Image {
                     texture,
-                    uniform,
                     group,
                     pipeline: self.pipeline.clone(),
+                    uniform_layout: self.uniform_layout.clone(),
                     encoding: enc,
                     size,
                     srgb: self.srgb,
@@ -124,13 +237,14 @@ impl Gpu {
                 bytes_per_row: Some(pitch),
                 rows_per_image: None,
             },
-            extent,
+            write_extent,
         );
-        if image.encoding == enc {
+        if image.encoding == enc && image.size == size {
             image
         } else {
             Arc::new(Image {
                 encoding: enc,
+                size,
                 ..(*image).clone()
             })
         }
@@ -139,14 +253,30 @@ impl Gpu {
 #[derive(Clone)]
 pub struct Image {
     texture: wgpu::Texture,
-    uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
+    uniform_layout: wgpu::BindGroupLayout,
     pub encoding: Encoding,
     pub size: [u32; 2],
     srgb: bool,
 }
 impl Image {
+    pub fn reusable_for(
+        &self,
+        width: u32,
+        needed_height: u32,
+        alloc_height: u32,
+        format: wgpu::TextureFormat,
+    ) -> bool {
+        let tex_size = self.texture.size();
+        self.texture.format() == format
+            && tex_size.width == width
+            && tex_size.height >= needed_height
+            && tex_size.height
+                <= alloc_height
+                    .saturating_add(128)
+                    .max(alloc_height.saturating_mul(2))
+    }
     pub fn draw(self: &Arc<Self>, painter: &egui::Painter, rect: Rect) {
         if rect.is_positive() && painter.clip_rect().intersects(rect) {
             painter.add(Callback::new_paint_callback(
@@ -154,6 +284,7 @@ impl Image {
                 Draw {
                     image: self.clone(),
                     rect,
+                    slot: AtomicU32::new(0),
                 },
             ));
         }
@@ -162,6 +293,7 @@ impl Image {
 struct Draw {
     image: Arc<Image>,
     rect: Rect,
+    slot: AtomicU32,
 }
 
 #[test]
@@ -204,6 +336,7 @@ fn gpu_pixels_match_rgba_including_clipped_edges() {
         pixels_per_point: 1.,
     };
     let ctx = egui::Context::default();
+    let mut recycled_blocks = None;
     for n in [0, 67, 1100, 9000, 500] {
         let original = (0..137 * 72)
             .flat_map(|i| {
@@ -231,6 +364,9 @@ fn gpu_pixels_match_rgba_including_clipped_edges() {
             );
         }
         let image = gpu.upload([137, 72], enc, &data[..enc.bytes([137, 72]).unwrap()], None);
+        if n == 500 {
+            recycled_blocks = Some(image.clone());
+        }
         for scale in [1.0, 2.0] {
             let result = ctx.run(
                 egui::RawInput {
@@ -305,16 +441,108 @@ fn gpu_pixels_match_rgba_including_clipped_edges() {
             output.unmap();
         }
     }
+
+    // Verify (1) bucketed texture reuse across different Blocks heights and
+    // (2) drawing multiple tiles in a single frame with dynamic uniform offsets.
+    let first = recycled_blocks.unwrap();
+    let short_original = (0..100 * 60)
+        .flat_map(|i| {
+            let k = if i > 800 { 17 } else { i % 350 };
+            [k as u8, (k >> 8) as u8, 200, 255]
+        })
+        .collect::<Vec<_>>();
+    let mut short_data = short_original.clone();
+    let short_enc = compact(&mut short_data, [100, 60]);
+    assert!(matches!(short_enc, Encoding::Blocks(_)));
+    let (w, nh, ah, fmt) = texture_dims([100, 60], short_enc, short_enc.bytes([100, 60]).unwrap());
+    assert!(first.reusable_for(w, nh, ah, fmt));
+    let reused = gpu.upload(
+        [100, 60],
+        short_enc,
+        &short_data[..short_enc.bytes([100, 60]).unwrap()],
+        Some(first.clone()),
+    );
+    assert_eq!(reused.texture, first.texture);
+    assert_eq!(reused.size, [100, 60]);
+
+    let left_rgba = [10u8, 20, 30, 255].repeat(64 * 64);
+    let right_rgba = [200u8, 150, 100, 255].repeat(64 * 64);
+    let left_img = gpu.upload([64, 64], Encoding::Rgba, &left_rgba, None);
+    let right_img = gpu.upload([64, 64], Encoding::Rgba, &right_rgba, None);
+    let result = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(128., 64.))),
+            ..Default::default()
+        },
+        |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            left_img.draw(&painter, Rect::from_min_size(pos2(0., 0.), vec2(64., 64.)));
+            right_img.draw(&painter, Rect::from_min_size(pos2(64., 0.), vec2(64., 64.)));
+        },
+    );
+    let jobs = ctx.tessellate(result.shapes, 1.);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let extra = renderer.update_buffers(&device, &queue, &mut encoder, &jobs, &screen);
+    let view = target.create_view(&Default::default());
+    {
+        let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        renderer.render(&mut pass.forget_lifetime(), &jobs, &screen);
+    }
+    encoder.copy_texture_to_buffer(
+        target.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &output,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(512),
+                rows_per_image: None,
+            },
+        },
+        size,
+    );
+    queue.submit(extra.into_iter().chain([encoder.finish()]));
+    let (tx, rx) = std::sync::mpsc::channel();
+    output
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    rx.recv().unwrap().unwrap();
+    let actual = output.slice(..).get_mapped_range();
+    for line in actual.as_chunks::<512>().0 {
+        assert_eq!(&line[0..4], &[10, 20, 30, 255]);
+        assert_eq!(&line[256..260], &[200, 150, 100, 255]);
+    }
+    drop(actual);
+    output.unmap();
 }
 impl CallbackTrait for Draw {
     fn prepare(
         &self,
-        _: &wgpu::Device,
-        queue: &wgpu::Queue,
+        device: &wgpu::Device,
+        _: &wgpu::Queue,
         screen: &ScreenDescriptor,
         _: &mut wgpu::CommandEncoder,
-        _: &mut CallbackResources,
+        resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
+        let uniforms = resources
+            .entry::<FrameUniforms>()
+            .or_insert_with(|| FrameUniforms::new(device, self.image.uniform_layout.clone()));
+        if uniforms.flushed {
+            uniforms.staged.clear();
+            uniforms.count = 0;
+            uniforms.flushed = false;
+        }
         // The viewport may be clipped at any window edge. Sample relative
         // to the original page rect in physical pixels, not the clipped rect.
         let dpi = screen.pixels_per_point;
@@ -347,17 +575,65 @@ impl CallbackTrait for Draw {
             mode,
             u32::from(self.image.srgb),
         ];
-        queue.write_buffer(&self.image.uniform, 0, bytemuck::cast_slice(&params));
+        let slot = uniforms.count as u32;
+        uniforms.count += 1;
+        self.slot.store(slot, Ordering::Relaxed);
+        let stride = uniforms.stride as usize;
+        let offset = slot as usize * stride;
+        uniforms.staged.resize(offset + stride, 0);
+        uniforms.staged[offset..offset + PARAMS_SIZE as usize]
+            .copy_from_slice(bytemuck::cast_slice(&params));
+        Vec::new()
+    }
+    fn finish_prepare(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        _: &mut wgpu::CommandEncoder,
+        resources: &mut CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        let Some(uniforms) = resources.get_mut::<FrameUniforms>() else {
+            return Vec::new();
+        };
+        if uniforms.flushed {
+            return Vec::new();
+        }
+        uniforms.flushed = true;
+        if uniforms.count == 0 {
+            return Vec::new();
+        }
+        if uniforms.count > uniforms.capacity {
+            uniforms.capacity = uniforms.count.next_power_of_two();
+            let (buffer, group) = FrameUniforms::allocate(
+                device,
+                &uniforms.layout,
+                uniforms.stride,
+                uniforms.capacity,
+            );
+            uniforms.buffer = buffer;
+            uniforms.group = group;
+            uniforms.last_uploaded.clear();
+        }
+        if uniforms.staged != uniforms.last_uploaded {
+            queue.write_buffer(&uniforms.buffer, 0, &uniforms.staged);
+            uniforms.last_uploaded.clear();
+            uniforms.last_uploaded.extend_from_slice(&uniforms.staged);
+        }
         Vec::new()
     }
     fn paint(
         &self,
         _: egui::PaintCallbackInfo,
         pass: &mut wgpu::RenderPass<'static>,
-        _: &CallbackResources,
+        resources: &CallbackResources,
     ) {
+        let Some(uniforms) = resources.get::<FrameUniforms>() else {
+            return;
+        };
+        let offset = self.slot.load(Ordering::Relaxed) * uniforms.stride;
         pass.set_pipeline(&self.image.pipeline);
         pass.set_bind_group(0, &self.image.group, &[]);
+        pass.set_bind_group(1, &uniforms.group, &[offset]);
         pass.draw(0..3, 0..1);
     }
 }

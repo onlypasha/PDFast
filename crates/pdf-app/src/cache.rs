@@ -109,9 +109,14 @@ impl Cache {
             MIN_BUDGET
         };
         self.budget = bytes.saturating_add(512 * 1024).clamp(floor, MAX_BUDGET);
-        self.trim(0, [0; 2]);
+        self.trim(0, [0; 2], None);
     }
-    fn trim(&mut self, incoming: usize, size: [usize; 2]) -> Option<Texture> {
+    fn trim(
+        &mut self,
+        incoming: usize,
+        size: [usize; 2],
+        screen: Option<(u32, u32, u32, wgpu::TextureFormat)>,
+    ) -> Option<Texture> {
         let mut recycle = None;
         #[cfg(feature = "dx12-eval")]
         let reuse = self.experiment.reuse;
@@ -122,8 +127,17 @@ impl Cache {
         {
             if let Some((key, old)) = self.textures.pop_lru() {
                 self.bytes -= old.byte_size();
-                if reuse && recycle.is_none() && key.1.size.map(|n| n as usize) == size {
-                    recycle = Some(old);
+                if reuse && recycle.is_none() {
+                    let matches = match (screen, &old) {
+                        (Some((w, nh, ah, fmt)), Texture::Screen(img)) => {
+                            img.reusable_for(w, nh, ah, fmt)
+                        }
+                        (None, Texture::Original(_)) => key.1.size.map(|n| n as usize) == size,
+                        _ => false,
+                    };
+                    if matches {
+                        recycle = Some(old);
+                    }
                 }
             } else {
                 break;
@@ -158,7 +172,8 @@ impl Cache {
         };
         let size = key.1.size;
         let bytes = data.len();
-        let old = self.trim(bytes, size.map(|n| n as usize));
+        let screen = (enc != Encoding::Solid).then(|| gpu::texture_dims(size, enc, bytes));
+        let old = self.trim(bytes, size.map(|n| n as usize), screen);
         let texture = if enc == Encoding::Solid {
             Texture::Solid(Color32::from_rgba_premultiplied(
                 data[0], data[1], data[2], data[3],
@@ -177,7 +192,7 @@ impl Cache {
     }
     pub fn insert(&mut self, ctx: &Context, key: Key, image: ColorImage) {
         let bytes = image.pixels.len() * 4;
-        let handle = if let Some(Texture::Original(mut old)) = self.trim(bytes, image.size) {
+        let handle = if let Some(Texture::Original(mut old)) = self.trim(bytes, image.size, None) {
             // A full set() allocates a new GPU texture in egui-wgpu. A
             // same-size partial write preserves the texture and bind group.
             old.set_partial([0, 0], image, TextureOptions::LINEAR);

@@ -131,8 +131,10 @@ impl Document {
             if check_page(source).is_none() {
                 return false;
             }
+            let streamable_ccitt = crate::ccitt::streamable_page_image(source).map(|s| s.obj_id);
             let mut sink = Collector {
                 check_only: true,
+                streamable_ccitt,
                 ..Default::default()
             };
             let mut state = Context::new(
@@ -259,6 +261,7 @@ struct Collector {
     spatial: bool,
     previous: Option<[f32; 4]>,
     last_fill: Option<(u32, [f64; 6], usize)>,
+    streamable_ccitt: Option<hayro::hayro_syntax::object::ObjectIdentifier>,
 }
 
 impl<'a> Device<'a> for Collector {
@@ -350,6 +353,14 @@ impl<'a> Device<'a> for Collector {
     }
     fn draw_image(&mut self, image: Image<'a, '_>, _: ImageDrawProps<'a>) {
         // Includes inline images and repeated draws, even when a tile is tiny.
+        if let Image::Raster(ref r) = image
+            && self.streamable_ccitt == Some(r.stream().obj_id())
+        {
+            if bilevel_image_pixels(image.width(), image.height()).is_none() {
+                self.blocked = true;
+            }
+            return;
+        }
         self.pixels = self
             .pixels
             .saturating_add(image_pixels(image.width(), image.height()).unwrap_or(u64::MAX));

@@ -132,8 +132,7 @@ struct Stats {
     convert: std::time::Duration,
 }
 
-// Batch image pages to avoid decoding an entire scan for each strip.
-// A vector page can use one strip in each process without that penalty.
+// Stream a page as sequential strips in a single IPC call per page.
 fn render(
     doc: &Document,
     page: usize,
@@ -150,54 +149,61 @@ fn render(
     }
     let scale = 2.0f32.min(4096. / points[0].max(points[1]));
     let full = points.map(|n| (n * scale).round().clamp(1., 4096.) as u32);
-    let rows = 262144 / full[0];
-    let graphics = doc.has_external_graphics(page);
-    let batch = if graphics { rows * 4 } else { rows };
+    let rows = (262144 / full[0]).max(1);
     let stride = full[0] as usize * 4;
-    let mut pixels = Vec::new();
-    pixels
-        .try_reserve_exact(stride * batch.min(full[1]) as usize)
-        .map_err(|_| "Insufficient memory to print this page.")?;
-    for y in (0..full[1]).step_by(batch as usize) {
-        progress.check()?;
-        let size = [full[0], batch.min(full[1] - y)];
+    let graphics = doc.has_external_graphics(page);
+    progress.check()?;
+    let waiting = Instant::now();
+    let _guard = graphics.then(|| decode.lock().unwrap_or_else(|e| e.into_inner()));
+    stats.wait += waiting.elapsed();
+    progress.check()?;
+    let mut send_err: Option<&'static str> = None;
+    let rendering = Instant::now();
+    stats.calls = 1;
+    let mut handle_band = |y: u32, band: &mut [u8]| {
+        if let Err(err) = progress.check() {
+            send_err = Some(err);
+            return false;
+        }
+        let converting = Instant::now();
+        for pixel in band.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        stats.convert += converting.elapsed();
         let tile = Tile {
             page,
             turns,
             filter: Filter::Original,
             full,
             origin: [0, y],
-            size,
+            size: [full[0], (band.len() / stride) as u32],
         };
-        pixels.resize((size[0] * size[1] * 4) as usize, 0);
-        {
-            let waiting = Instant::now();
-            let _guard = graphics.then(|| decode.lock().unwrap_or_else(|e| e.into_inner()));
-            stats.wait += waiting.elapsed();
-            progress.check()?;
-            let rendering = Instant::now();
-            doc.render_into(tile, &mut pixels)
-                .ok_or("Could not render a page for printing.")?;
-            stats.raster += rendering.elapsed();
-            stats.calls += 1;
+        if let Err(err) = send(tile, band) {
+            send_err = Some(err);
+            return false;
         }
-        for (index, band) in pixels.chunks_mut(rows as usize * stride).enumerate() {
-            progress.check()?;
-            let converting = Instant::now();
-            for pixel in band.as_chunks_mut::<4>().0 {
-                pixel.swap(0, 2);
-            }
-            stats.convert += converting.elapsed();
-            send(
-                Tile {
-                    origin: [0, y + index as u32 * rows],
-                    size: [full[0], (band.len() / stride) as u32],
-                    ..tile
-                },
-                band,
-            )?;
+        if progress.cancelled.load(Ordering::Relaxed) {
+            send_err = Some(CANCELLED);
+            return false;
         }
+        true
+    };
+    #[cfg(not(test))]
+    let ok = doc.print_bands(page, turns, full, rows, &mut handle_band);
+    #[cfg(test)]
+    let ok = {
+        let mut scratch = Vec::new();
+        doc.render_print_bands(page, turns, full, rows, |y, band| {
+            scratch.clear();
+            scratch.extend_from_slice(band);
+            handle_band(y, &mut scratch)
+        })
+    };
+    stats.raster += rendering.elapsed().saturating_sub(stats.convert);
+    if let Some(err) = send_err {
+        return Err(err);
     }
+    ok.ok_or("Could not render a page for printing.")?;
     Ok(stats)
 }
 
@@ -225,14 +231,7 @@ fn raster_matches_whole_rotated_page_and_cancel_stops_between_strips() {
     })
     .unwrap();
     assert!(writes > 4);
-    assert_eq!(
-        stats.calls,
-        if doc.has_external_graphics(0) {
-            writes.div_ceil(4)
-        } else {
-            writes
-        }
-    );
+    assert_eq!(stats.calls, 1);
     for pixel in output.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
@@ -248,4 +247,5 @@ fn raster_matches_whole_rotated_page_and_cancel_stops_between_strips() {
     });
     assert_eq!(result, Err(CANCELLED));
     assert_eq!(count, 1);
+    assert!(!doc.page_text(0).text.is_empty());
 }

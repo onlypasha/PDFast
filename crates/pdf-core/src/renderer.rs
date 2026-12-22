@@ -58,33 +58,56 @@ impl Document {
     pub fn render_into(&self, tile: Tile, rgba: &mut [u8]) -> Option<()> {
         self.raster(tile, rgba, true).map(|_| ())
     }
-    fn raster(&self, tile: Tile, rgba: &mut [u8], direct: bool) -> Option<bool> {
-        if !tile.valid()
-            || rgba.len() != (tile.size[0] * tile.size[1] * 4) as usize
-            || !self.permitted(tile.page)
+
+    /// Render a full page as sequential horizontal bands using a single
+    /// reusable buffer. `emit(y, band_rgba)` returns `true` to continue or
+    /// `false` to stop cleanly between bands.
+    pub fn render_print_bands(
+        &self,
+        page: usize,
+        turns: u8,
+        full: [u32; 2],
+        band_rows: u32,
+        mut emit: impl FnMut(u32, &[u8]) -> bool,
+    ) -> Option<()> {
+        if !(1..=MAX_BITMAP_SIDE).contains(&full[0])
+            || !(1..=MAX_BITMAP_SIDE).contains(&full[1])
+            || band_rows == 0
+            || !fits_bitmap([full[0], band_rows.min(full[1])])
+            || turns >= 4
+            || !self.permitted(page)
         {
             return None;
         }
-        let target = PixmapMut::new(tile.size[0] as u16, tile.size[1] as u16, rgba)?;
-        let [w, h] = (*self.sizes.get(tile.page)?)?;
-        let page = self.pdf.pages().get(tile.page)?;
-        let (w, h) = (w as f64, h as f64);
-        let (rotation, width, height) = match tile.turns {
-            1 => (Affine::new([0., 1., -1., 0., h, 0.]), h, w),
-            2 => (Affine::new([-1., 0., 0., -1., w, h]), w, h),
-            3 => (Affine::new([0., -1., 1., 0., 0., w]), h, w),
-            _ => (Affine::IDENTITY, w, h),
-        };
-        // Clip in device space. No full-page allocation even for a tiny edge tile.
-        let transform = Affine::translate((-(tile.origin[0] as f64), -(tile.origin[1] as f64)))
-            * Affine::scale_non_uniform(tile.full[0] as f64 / width, tile.full[1] as f64 / height)
-            * rotation
-            * page.initial_transform(true).to_kurbo();
-        let mut ctx = RenderContext::new(tile.size[0] as u16, tile.size[1] as u16);
-        let fast = direct && crate::jpeg::paint(page, transform, &mut ctx);
+        let [w, h] = (*self.sizes.get(page)?)?;
+        let pdf_page = self.pdf.pages().get(page)?;
+        let stride = full[0] as usize * 4;
+        let max_rows = band_rows.min(full[1]);
+        let mut rgba = vec![0u8; stride * max_rows as usize];
+
+        if crate::ccitt::streamable_page_image(pdf_page).is_some() {
+            for y in (0..full[1]).step_by(band_rows as usize) {
+                let rows = band_rows.min(full[1] - y);
+                let len = stride * rows as usize;
+                let transform = self.page_transform(pdf_page, [w, h], turns, full, [0, y]);
+                if crate::ccitt::paint_into(pdf_page, transform, [full[0], rows], &mut rgba[..len])
+                    != Some(true)
+                {
+                    return None;
+                }
+                if !emit(y, &rgba[..len]) {
+                    break;
+                }
+            }
+            return Some(());
+        }
+
+        let transform = self.page_transform(pdf_page, [w, h], turns, full, [0, 0]);
+        let mut ctx = RenderContext::new(full[0] as u16, full[1] as u16);
+        let fast = crate::jpeg::paint(pdf_page, transform, &mut ctx);
         if !fast {
             hayro::render_into(
-                page,
+                pdf_page,
                 &RenderCache::new(),
                 &Default::default(),
                 &Default::default(),
@@ -93,14 +116,111 @@ impl Document {
             );
         }
         ctx.flush();
-        ctx.render_with(
-            target,
-            &mut Default::default(),
-            RasterizerSettings {
-                target_init: TargetInit::Clear(WHITE),
-                ..Default::default()
-            },
-        );
+        let mut resources = Default::default();
+        for y in (0..full[1]).step_by(band_rows as usize) {
+            let rows = band_rows.min(full[1] - y);
+            let len = stride * rows as usize;
+            let target = PixmapMut::new(full[0] as u16, rows as u16, &mut rgba[..len])?;
+            ctx.render_with(
+                target,
+                &mut resources,
+                RasterizerSettings {
+                    target_init: TargetInit::Clear(WHITE),
+                    offset: (0, -(y as i32)),
+                    ..Default::default()
+                },
+            );
+            if !emit(y, &rgba[..len]) {
+                break;
+            }
+        }
+        Some(())
+    }
+
+    fn page_transform(
+        &self,
+        page: &hayro::hayro_syntax::page::Page<'_>,
+        dims: [f32; 2],
+        turns: u8,
+        full: [u32; 2],
+        origin: [u32; 2],
+    ) -> Affine {
+        let (w, h) = (dims[0] as f64, dims[1] as f64);
+        let (rotation, width, height) = match turns {
+            1 => (Affine::new([0., 1., -1., 0., h, 0.]), h, w),
+            2 => (Affine::new([-1., 0., 0., -1., w, h]), w, h),
+            3 => (Affine::new([0., -1., 1., 0., 0., w]), h, w),
+            _ => (Affine::IDENTITY, w, h),
+        };
+        Affine::translate((-(origin[0] as f64), -(origin[1] as f64)))
+            * Affine::scale_non_uniform(full[0] as f64 / width, full[1] as f64 / height)
+            * rotation
+            * page.initial_transform(true).to_kurbo()
+    }
+
+    fn raster(&self, tile: Tile, rgba: &mut [u8], direct: bool) -> Option<bool> {
+        if !tile.valid()
+            || rgba.len() != (tile.size[0] * tile.size[1] * 4) as usize
+            || !self.permitted(tile.page)
+        {
+            return None;
+        }
+        let dims = (*self.sizes.get(tile.page)?)?;
+        let page = self.pdf.pages().get(tile.page)?;
+        // Clip in device space. No full-page allocation even for a tiny edge tile.
+        let transform = self.page_transform(page, dims, tile.turns, tile.full, tile.origin);
+        let fast = if direct {
+            match crate::ccitt::paint_into(page, transform, tile.size, rgba) {
+                Some(true) => true,
+                None => return None,
+                Some(false) => {
+                    let target = PixmapMut::new(tile.size[0] as u16, tile.size[1] as u16, rgba)?;
+                    let mut ctx = RenderContext::new(tile.size[0] as u16, tile.size[1] as u16);
+                    let fast = crate::jpeg::paint(page, transform, &mut ctx);
+                    if !fast {
+                        hayro::render_into(
+                            page,
+                            &RenderCache::new(),
+                            &Default::default(),
+                            &Default::default(),
+                            &mut ctx,
+                            transform,
+                        );
+                    }
+                    ctx.flush();
+                    ctx.render_with(
+                        target,
+                        &mut Default::default(),
+                        RasterizerSettings {
+                            target_init: TargetInit::Clear(WHITE),
+                            ..Default::default()
+                        },
+                    );
+                    fast
+                }
+            }
+        } else {
+            let target = PixmapMut::new(tile.size[0] as u16, tile.size[1] as u16, rgba)?;
+            let mut ctx = RenderContext::new(tile.size[0] as u16, tile.size[1] as u16);
+            hayro::render_into(
+                page,
+                &RenderCache::new(),
+                &Default::default(),
+                &Default::default(),
+                &mut ctx,
+                transform,
+            );
+            ctx.flush();
+            ctx.render_with(
+                target,
+                &mut Default::default(),
+                RasterizerSettings {
+                    target_init: TargetInit::Clear(WHITE),
+                    ..Default::default()
+                },
+            );
+            false
+        };
         if tile.filter != Filter::Original {
             for pixel in rgba.as_chunks_mut::<4>().0 {
                 let y = (54 * pixel[0] as u32 + 183 * pixel[1] as u32 + 19 * pixel[2] as u32) >> 8;
