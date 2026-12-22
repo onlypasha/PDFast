@@ -6,13 +6,6 @@ pub fn options() -> eframe::NativeOptions {
     #[cfg(windows)]
     {
         setup.instance_descriptor.backends = wgpu::Backends::DX12;
-        if pdf_windows::is_remote_session() {
-            setup
-                .instance_descriptor
-                .backend_options
-                .dx12
-                .latency_waitable_object = wgpu::wgt::Dx12UseFrameLatencyWaitableObject::None;
-        }
     }
     let descriptor = setup.device_descriptor.clone();
     setup.power_preference = wgpu::PowerPreference::LowPower;

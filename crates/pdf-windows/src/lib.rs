@@ -14,9 +14,8 @@ use windows_sys::Win32::{
     Storage::Xps::{AbortDoc, DOCINFOW, EndDoc, EndPage, StartDocW, StartPage},
     System::Registry::*,
     UI::{
-        Controls::Dialogs::*,
-        Input::KeyboardAndMouse::GetActiveWindow,
-        WindowsAndMessaging::{AllowSetForegroundWindow, GetSystemMetrics, SM_REMOTESESSION},
+        Controls::Dialogs::*, Input::KeyboardAndMouse::GetActiveWindow,
+        WindowsAndMessaging::AllowSetForegroundWindow,
     },
 };
 
@@ -54,11 +53,6 @@ fn contain_worker(
         }
         Ok(guard)
     }
-}
-
-pub fn is_remote_session() -> bool {
-    // SAFETY: GetSystemMetrics takes only a scalar index and reads session state.
-    unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
 }
 
 pub fn allow_focus(pid: u32) {
