@@ -489,6 +489,7 @@ impl Document {
             }
         })?
     }
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn print_bands(
         &self,
         page: usize,
@@ -643,6 +644,7 @@ mod unix_policy_tests {
             harden_unix_worker().unwrap();
             std::thread::spawn(|| {
                 assert_eq!(rlimit::Resource::CORE.get().unwrap(), (0, 0));
+                assert_eq!(rlimit::Resource::FSIZE.get().unwrap(), (0, 0));
                 #[cfg(target_os = "linux")]
                 {
                     use rustix::process::{DumpableBehavior, dumpable_behavior};

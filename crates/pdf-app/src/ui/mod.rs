@@ -70,8 +70,7 @@ pub fn setup(ctx: &Context) {
                 .insert(0, name.into());
         }
     }
-    #[cfg(windows)]
-    if loaded_ui {
+    if cfg!(windows) && loaded_ui {
         for unused in [
             "Ubuntu-Light",
             "Hack",
